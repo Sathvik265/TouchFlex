@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TouchFlex</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true"></span><h1>TouchFlex</h1></div>
+  <div class="pills" id="pills"></div>
+  <div class="actions">
+    <button id="btn-export" class="ghost">Export</button>
+    <label class="ghost button" for="import-file">Import</label>
+    <input type="file" id="import-file" accept="application/json,.json" hidden>
+    <button id="btn-more" class="ghost" aria-haspopup="true" aria-expanded="false">More ▾</button>
+    <div class="menu" id="menu-more" hidden>
+      <button id="btn-view-json">View compiled items.json</button>
+      <button id="btn-reset">Reset to default profiles…</button>
+      <button id="btn-restore" class="danger">Restore original MTMR config…</button>
+    </div>
+    <button id="btn-apply" class="primary">Apply now</button>
+  </div>
+</header>
+<div id="banner" class="banner" hidden></div>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="side-head">
+      <h2>Profiles</h2>
+      <button id="btn-add-profile" class="small">+ New</button>
+    </div>
+    <ol id="profile-list" class="profile-list"></ol>
+    <p class="hint">Drag to reorder. Order matters only for URL profiles (first match wins).</p>
+  </aside>
+
+  <section class="editor" id="editor">
+    <div class="empty" id="empty">Select a profile.</div>
+    <div id="profile-editor" hidden>
+      <div class="row head-row">
+        <input id="p-name" class="title-input" maxlength="60" aria-label="Profile name">
+        <label class="switch"><input type="checkbox" id="p-enabled"><span>Enabled</span></label>
+        <button id="btn-dup-profile" class="ghost small">Duplicate</button>
+        <button id="btn-del-profile" class="ghost small danger">Delete</button>
+      </div>
+
+      <div class="card" id="match-card">
+        <div class="card-head"><h3>Shown for</h3><span class="muted" id="fallback-note"></span></div>
+        <div class="chips" id="app-chips"></div>
+        <div class="row add-row" id="app-add-row">
+          <input id="app-search" list="app-options" placeholder="Pick an app or type a bundle id (prefix regexes with re:)" autocomplete="off">
+          <datalist id="app-options"></datalist>
+          <button id="btn-add-app" class="small">Add app</button>
+          <button id="btn-refresh-apps" class="ghost small" title="Reload running/installed apps">↻</button>
+        </div>
+        <div id="url-block">
+          <h4>Browser tab URLs <span class="muted">(Brave, Chrome, Safari, Edge, Vivaldi; needs the URL watcher + Automation permission)</span></h4>
+          <div class="chips" id="url-chips"></div>
+          <div class="row add-row">
+            <input id="url-input" placeholder="youtube.com/watch  ·  netflix.com  ·  re:^https://example\.org/">
+            <button id="btn-add-url" class="small">Add URL</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Touch Bar</h3>
+          <span class="muted" id="strip-meta"></span>
+        </div>
+        <div class="strip-wrap"><div class="strip" id="strip" aria-label="Touch Bar preview"></div></div>
+        <p class="hint">Drag buttons to reorder, drag from the palette to add, click to edit. Preview widths are approximate.</p>
+      </div>
+
+      <div class="split">
+        <div class="card palette-card">
+          <div class="card-head"><h3>Palette</h3></div>
+          <div class="tabs" id="palette-tabs" role="tablist"></div>
+          <div class="palette" id="palette"></div>
+        </div>
+        <div class="card inspector-card">
+          <div class="card-head"><h3>Button</h3><span class="muted" id="insp-title"></span></div>
+          <div id="inspector"><p class="muted">Select a button in the strip.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg-json"><form method="dialog"><h3>Compiled items.json</h3><pre id="json-out"></pre><button>Close</button></form></dialog>
+<dialog id="dlg-confirm"><form method="dialog"><h3 id="confirm-title"></h3><p id="confirm-text"></p>
+  <div class="row end"><button value="cancel" class="ghost">Cancel</button><button value="ok" id="confirm-ok" class="danger">Confirm</button></div></form></dialog>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

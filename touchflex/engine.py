@@ -1,0 +1,146 @@
+"""Glue between the store, the compiler and MTMR, plus the URL watcher
+(the only "Design B" part: MTMR cannot see browser URLs, so a profile with
+matchUrlPatterns is switched in by recompiling with an override)."""
+import json
+import logging
+import os
+import threading
+import time
+
+from . import compiler, macos, mtmr, store
+from .paths import home_dir
+from .schema import BROWSERS
+
+log = logging.getLogger("touchflex")
+
+
+def _state_path():
+    return os.path.join(home_dir(), "state.json")
+
+
+def load_state():
+    try:
+        with open(_state_path(), "r", encoding="utf-8") as f:
+            s = json.load(f)
+            return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(**kw):
+    s = load_state()
+    s.update(kw)
+    os.makedirs(home_dir(), mode=0o700, exist_ok=True)
+    tmp = _state_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(s, f)
+    os.replace(tmp, _state_path())
+    return s
+
+
+class Engine:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.overrides = {}          # {browser bundle id: url profile id}
+        self.last_apply = None
+        self.last_error = None
+        self.watch = {"running": False, "frontmost": None, "url": None,
+                      "automationDenied": [], "lastWrite": None}
+
+    # ---- apply -----------------------------------------------------------
+    def compiled_bytes(self, st=None, overrides=None):
+        st = st or store.load()
+        return compiler.dumps(compiler.compile_items(st, self.overrides if overrides is None else overrides))
+
+    def apply(self, *, user=False, **kw):
+        """Compile and install. user=True also un-pauses after a restore."""
+        with self.lock:
+            if not user:
+                s = load_state()
+                # The watcher never writes before the user's first explicit
+                # Apply, nor after "Restore original MTMR config".
+                if s.get("paused") or not s.get("activated"):
+                    return {"changed": False, "paused": True}
+            try:
+                res = mtmr.write_items(self.compiled_bytes(), **kw)
+            except Exception as e:
+                self.last_error = str(e)
+                raise
+            if user:
+                save_state(paused=False, activated=True)
+            self.last_error = None
+            self.last_apply = dict(res, overrides=dict(self.overrides))
+            return res
+
+    def restore(self):
+        with self.lock:
+            res = mtmr.restore_original()
+            save_state(paused=True)
+            return res
+
+    # ---- URL watcher -----------------------------------------------------
+    def watch_loop(self, stop: threading.Event):
+        self.watch["running"] = True
+        cache = {"mtime": None, "store": None}
+        pending, pending_count = None, 0
+        denied = set()
+        while not stop.is_set():
+            try:
+                mt = store.mtime()
+                if mt != cache["mtime"]:
+                    cache.update(mtime=mt, store=store.load())
+                st = cache["store"]
+                poll = st["settings"]["urlPollSeconds"]
+                has_url_profiles = any(p["enabled"] and p["matchUrlPatterns"] for p in st["profiles"])
+                bid = macos.frontmost_bundle_id()
+                self.watch["frontmost"] = bid
+                desired = dict(self.overrides)
+                if bid in BROWSERS:
+                    url = None
+                    if has_url_profiles and bid not in denied:
+                        try:
+                            url = macos.browser_url(bid)
+                        except macos.AutomationDenied:
+                            denied.add(bid)
+                            self.watch["automationDenied"] = sorted(denied)
+                            log.warning("Automation permission denied for %s", bid)
+                    self.watch["url"] = url
+                    pid = compiler.url_profile_for(st, url) if url else None
+                    if pid:
+                        desired[bid] = pid
+                    else:
+                        desired.pop(bid, None)
+                # drop overrides that point at deleted / disabled profiles
+                valid = {p["id"] for p in st["profiles"] if p["enabled"]}
+                desired = {b: p for b, p in desired.items() if p in valid}
+                # debounce: the new state must be seen on two consecutive polls
+                if desired != self.overrides:
+                    if desired == pending:
+                        pending_count += 1
+                    else:
+                        pending, pending_count = desired, 1
+                    if pending_count >= 2:
+                        with self.lock:
+                            self.overrides = desired
+                        pending, pending_count = None, 0
+                        self._apply_quietly()
+                else:
+                    pending, pending_count = None, 0
+                stop.wait(poll if bid in BROWSERS else max(poll, 1.0))
+            except Exception as e:  # keep the agent alive
+                log.exception("watcher error: %s", e)
+                self.last_error = str(e)
+                stop.wait(3)
+        self.watch["running"] = False
+
+    def _apply_quietly(self):
+        try:
+            res = self.apply()
+            if res.get("changed"):
+                self.watch["lastWrite"] = time.time()
+                log.info("items.json updated (overrides=%s)", self.overrides)
+        except Exception as e:
+            log.error("apply failed: %s", e)
+
+
+ENGINE = Engine()

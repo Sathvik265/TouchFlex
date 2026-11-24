@@ -247,7 +247,7 @@ def original_backup_path():
 
 def ensure_original_backup():
     """Copy the user's items.json once, before TouchFlex ever writes it."""
-    os.makedirs(backup_dir(), exist_ok=True)
+    os.makedirs(backup_dir(), mode=0o700, exist_ok=True)
     dst = original_backup_path()
     src = items_path()
     if os.path.exists(dst) or not os.path.exists(src):
