@@ -186,3 +186,13 @@ class IconOpsTest(SandboxTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(DARWIN, "macOS only")
+class RealSystemTest(unittest.TestCase):
+    """Unmocked: the watcher is useless if it cannot see the frontmost app."""
+
+    def test_frontmost_bundle_id_is_real(self):
+        bid = macos.frontmost_bundle_id()
+        self.assertIsInstance(bid, str)
+        self.assertRegex(bid, r"^[A-Za-z0-9.\-_]+$")

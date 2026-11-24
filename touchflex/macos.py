@@ -19,8 +19,13 @@ OSASCRIPT = "/usr/bin/osascript"
 
 
 def frontmost_bundle_id():
+    # `lsappinfo info ... front` (literal "front") prints nothing: the ASN of
+    # the front app has to be looked up first with `lsappinfo front`.
     try:
-        r = subprocess.run([LSAPPINFO, "info", "-only", "bundleid", "front"],
+        asn = subprocess.run([LSAPPINFO, "front"], capture_output=True, text=True, timeout=2).stdout.strip()
+        if not asn.startswith("ASN:"):
+            return None
+        r = subprocess.run([LSAPPINFO, "info", "-only", "bundleid", asn],
                            capture_output=True, text=True, timeout=2)
     except (OSError, subprocess.TimeoutExpired):
         return None
