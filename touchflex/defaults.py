@@ -1,0 +1,278 @@
+"""Default profiles.
+
+Sources for every shortcut (checked 2026-11-24):
+  Chrome/Brave  support.google.com/chrome/answer/157179 (Mac):
+                cmd+[ / cmd+] back/forward, cmd+t, cmd+w,
+                cmd+option+right/left next/previous tab, cmd+1..8, cmd+9 last.
+                (Brave is Chromium and keeps Chrome's shortcuts.)
+  Safari        support.apple.com/guide/safari/cpsh003: cmd+[ / cmd+],
+                Shift-Cmd-] / Shift-Cmd-[ next/prev tab, cmd+1..8, cmd+9, cmd+w.
+  YouTube web   support.google.com/youtube/answer/7631406: k, j/l (10 s), f, m,
+                Shift+N / Shift+P.
+  Netflix web   help.netflix.com/en/node/24855: space, left/right (10 s), f, m.
+  VLC 3.0       VLC's AppleScript dictionary (sdef on this Mac): play, next,
+                previous, mute, fullscreen, step forward/backward
+                (default step = "short" jump, 10 s by default in VLC prefs).
+  Spotify       Spotify AppleScript dictionary (playpause, next track,
+                previous track, player position). Spotify is not installed on
+                the dev Mac -> unverified locally.
+  Finder        support.apple.com/102650: cmd+[ / cmd+], cmd+up, shift+cmd+n,
+                cmd+1..4, cmd+delete.
+  VS Code       code.visualstudio.com/shortcuts/keyboard-shortcuts-macos.pdf.
+  Terminal      support.apple.com/guide/terminal/trmlshtcts: cmd+t, cmd+w,
+                ctrl+tab / ctrl+shift+tab, cmd+d, cmd+k, cmd+f.
+  iTerm2        iterm2.com/documentation-one-page.html: cmd+d / cmd+shift+d,
+                cmd+left/right between tabs.
+  Full screen   ctrl+cmd+f is the standard macOS "Enter Full Screen" item.
+"""
+import copy
+
+CHROMIUM_IDS = ["com.brave.Browser", "com.google.Chrome"]
+
+
+def btn(label, combo=None, icon=None, *, media=None, script=None, shell=None,
+        url=None, width=None, color=None, align="center", bid=None):
+    if combo:
+        action = {"kind": "keyCombo", "combo": combo}
+    elif media:
+        action = {"kind": "media", "key": media}
+    elif script:
+        action = {"kind": "appleScript", "script": script}
+    elif shell:
+        action = {"kind": "shell", "command": shell}
+    elif url:
+        action = {"kind": "openUrl", "url": url}
+    else:
+        action = {"kind": "none"}
+    b = {"type": "button", "label": label, "icon": {"kind": "sf", "value": icon} if icon else None,
+         "color": color, "width": width, "align": align, "bordered": True, "action": action,
+         "longAction": {"kind": "none"}}
+    if bid:
+        b["id"] = bid
+    return b
+
+
+def esc():
+    return {"type": "widget", "widget": "escape", "align": "left", "label": "", "width": 64}
+
+
+def volume():
+    return {"type": "volume", "label": "", "align": "right", "width": 160}
+
+
+def brightness():
+    return {"type": "brightness", "label": "", "align": "right", "width": 140}
+
+
+def media_core():
+    return [
+        btn("", icon="backward.fill", media="previous", width=44),
+        btn("", icon="playpause.fill", media="play", width=52),
+        btn("", icon="forward.fill", media="next", width=44),
+    ]
+
+
+def copy_url_script(bundle_id, kind):
+    tab = "active tab" if kind == "chromium" else "current tab"
+    return (f'tell application id "{bundle_id}" to set theURL to URL of {tab} of front window\n'
+            'set the clipboard to theURL')
+
+
+def browser_buttons(next_tab, prev_tab, copy_script):
+    return [
+        esc(),
+        btn("", "cmd+[", "chevron.left", width=44),
+        btn("", "cmd+]", "chevron.right", width=44),
+        btn("", "cmd+r", "arrow.clockwise", width=44),
+        btn("", prev_tab, "arrow.left.square", width=44),
+        btn("", next_tab, "arrow.right.square", width=44),
+        btn("1", "cmd+1", width=36),
+        btn("2", "cmd+2", width=36),
+        btn("3", "cmd+3", width=36),
+        btn("last", "cmd+9", width=44),
+        btn("", "cmd+t", "plus", width=44),
+        btn("", "cmd+w", "xmark", width=44),
+        btn("URL", None, "link", script=copy_script, width=70),
+        volume(),
+    ]
+
+
+def default_store():
+    profiles = [
+        {
+            "id": "youtube-web", "name": "YouTube (in a browser)",
+            "matchBundleIds": [], "matchUrlPatterns": ["youtube.com/watch", "youtube.com/shorts", "youtube.com/live"],
+            "buttons": [
+                esc(),
+                btn("", "cmd+[", "chevron.left", width=44),
+                btn("", "shift+p", "backward.end.fill", width=44),
+                btn("", "j", "gobackward.10", width=50),
+                btn("", "k", "playpause.fill", width=56),
+                btn("", "l", "goforward.10", width=50),
+                btn("", "shift+n", "forward.end.fill", width=44),
+                btn("", "m", "speaker.slash.fill", width=44),
+                btn("", "f", "arrow.up.left.and.arrow.down.right", width=44),
+                volume(),
+            ],
+        },
+        {
+            "id": "netflix-web", "name": "Netflix (in a browser)",
+            "matchBundleIds": [], "matchUrlPatterns": ["netflix.com/watch"],
+            "buttons": [
+                esc(),
+                btn("", "cmd+[", "chevron.left", width=44),
+                btn("", "left", "gobackward.10", width=50),
+                btn("", "space", "playpause.fill", width=56),
+                btn("", "right", "goforward.10", width=50),
+                btn("", "m", "speaker.slash.fill", width=44),
+                btn("", "f", "arrow.up.left.and.arrow.down.right", width=44),
+                volume(),
+            ],
+        },
+        {
+            "id": "brave", "name": "Brave",
+            "matchBundleIds": ["com.brave.Browser"], "matchUrlPatterns": [],
+            "buttons": browser_buttons("cmd+option+right", "cmd+option+left",
+                                       copy_url_script("com.brave.Browser", "chromium")),
+        },
+        {
+            "id": "chrome", "name": "Google Chrome",
+            "matchBundleIds": ["com.google.Chrome"], "matchUrlPatterns": [],
+            "buttons": browser_buttons("cmd+option+right", "cmd+option+left",
+                                       copy_url_script("com.google.Chrome", "chromium")),
+        },
+        {
+            "id": "safari", "name": "Safari",
+            "matchBundleIds": ["com.apple.Safari"], "matchUrlPatterns": [],
+            "buttons": browser_buttons("cmd+shift+]", "cmd+shift+[",
+                                       copy_url_script("com.apple.Safari", "safari")),
+        },
+        {
+            "id": "vlc", "name": "VLC",
+            "matchBundleIds": ["org.videolan.vlc"], "matchUrlPatterns": [],
+            "buttons": [
+                esc(),
+                btn("", icon="backward.end.fill", script='tell application id "org.videolan.vlc" to previous', width=44),
+                btn("", icon="gobackward.10", script='tell application id "org.videolan.vlc" to step backward', width=50),
+                btn("", icon="playpause.fill", script='tell application id "org.videolan.vlc" to play', width=56),
+                btn("", icon="goforward.10", script='tell application id "org.videolan.vlc" to step forward', width=50),
+                btn("", icon="forward.end.fill", script='tell application id "org.videolan.vlc" to next', width=44),
+                btn("", icon="speaker.slash.fill", script='tell application id "org.videolan.vlc" to mute', width=44),
+                btn("", icon="arrow.up.left.and.arrow.down.right", script='tell application id "org.videolan.vlc" to fullscreen', width=44),
+                volume(),
+            ],
+        },
+        {
+            "id": "spotify", "name": "Spotify",
+            "matchBundleIds": ["com.spotify.client"], "matchUrlPatterns": [],
+            "buttons": [
+                esc(),
+                btn("", icon="backward.fill", script='tell application id "com.spotify.client" to previous track', width=44),
+                btn("", icon="gobackward.10", script='tell application id "com.spotify.client" to set player position to (player position - 10)', width=50),
+                btn("", icon="playpause.fill", script='tell application id "com.spotify.client" to playpause', width=56),
+                btn("", icon="goforward.10", script='tell application id "com.spotify.client" to set player position to (player position + 10)', width=50),
+                btn("", icon="forward.fill", script='tell application id "com.spotify.client" to next track', width=44),
+                btn("", icon="speaker.slash.fill", media="mute", width=44),
+                volume(),
+            ],
+        },
+        {
+            "id": "media-players", "name": "Other media players",
+            "matchBundleIds": ["com.colliderli.iina", "com.apple.Music", "com.apple.TV", "com.apple.QuickTimePlayerX"],
+            "matchUrlPatterns": [],
+            "buttons": [esc()] + media_core() + [
+                btn("", icon="speaker.slash.fill", media="mute", width=44),
+                btn("", "ctrl+cmd+f", "arrow.up.left.and.arrow.down.right", width=44),
+                volume(),
+            ],
+        },
+        {
+            "id": "finder", "name": "Finder",
+            "matchBundleIds": ["com.apple.finder"], "matchUrlPatterns": [],
+            "buttons": [
+                esc(),
+                btn("", "cmd+[", "chevron.left", width=44),
+                btn("", "cmd+]", "chevron.right", width=44),
+                btn("", "cmd+up", "arrow.up", width=44),
+                btn("", "cmd+n", "macwindow.badge.plus", width=44),
+                btn("", "cmd+shift+n", "folder.badge.plus", width=44),
+                btn("", "cmd+i", "info.circle", width=44),
+                btn("", "space", "eye", width=44),
+                btn("", "cmd+1", "square.grid.2x2", width=44),
+                btn("", "cmd+2", "list.bullet", width=44),
+                btn("", "cmd+3", "rectangle.split.3x1", width=44),
+                btn(".*", "cmd+shift+.", width=44),
+                btn("", "cmd+delete", "trash", width=44),
+                volume(),
+            ],
+        },
+        {
+            "id": "vscode", "name": "VS Code",
+            "matchBundleIds": ["com.microsoft.VSCode"], "matchUrlPatterns": [],
+            "buttons": [
+                esc(),
+                btn("", "ctrl+-", "chevron.left", width=44),
+                btn("", "ctrl+shift+-", "chevron.right", width=44),
+                btn("⌘P", "cmd+p", "doc.text.magnifyingglass", width=70),
+                btn("", "cmd+shift+p", "command", width=44),
+                btn("", "cmd+b", "sidebar.left", width=44),
+                btn("", "ctrl+`", "terminal", width=44),
+                btn("", "cmd+shift+f", "magnifyingglass", width=44),
+                btn("//", "cmd+/", width=44),
+                btn("", "cmd+\\", "rectangle.split.2x1", width=44),
+                btn("", "cmd+s", "square.and.arrow.down", width=44),
+                btn("", "f5", "ladybug", width=44),
+                volume(),
+            ],
+        },
+        {
+            "id": "terminal", "name": "Terminal",
+            "matchBundleIds": ["com.apple.Terminal"], "matchUrlPatterns": [],
+            "buttons": [
+                esc(),
+                btn("", "cmd+t", "plus.rectangle", width=44),
+                btn("", "cmd+w", "xmark.rectangle", width=44),
+                btn("", "ctrl+shift+tab", "arrow.left.square", width=44),
+                btn("", "ctrl+tab", "arrow.right.square", width=44),
+                btn("", "cmd+d", "rectangle.split.1x2", width=44),
+                btn("", "cmd+k", "eraser", width=44),
+                btn("", "cmd+f", "magnifyingglass", width=44),
+                btn("^C", "ctrl+c", width=44, color="#8b1e1e"),
+                volume(),
+            ],
+        },
+        {
+            "id": "iterm2", "name": "iTerm2",
+            "matchBundleIds": ["com.googlecode.iterm2"], "matchUrlPatterns": [],
+            "buttons": [
+                esc(),
+                btn("", "cmd+t", "plus.rectangle", width=44),
+                btn("", "cmd+w", "xmark.rectangle", width=44),
+                btn("", "cmd+left", "arrow.left.square", width=44),
+                btn("", "cmd+right", "arrow.right.square", width=44),
+                btn("", "cmd+d", "rectangle.split.2x1", width=44),
+                btn("", "cmd+shift+d", "rectangle.split.1x2", width=44),
+                btn("", "cmd+k", "eraser", width=44),
+                btn("", "cmd+f", "magnifyingglass", width=44),
+                btn("^C", "ctrl+c", width=44, color="#8b1e1e"),
+                volume(),
+            ],
+        },
+        {
+            "id": "global", "name": "Everything else (fallback)", "fallback": True,
+            "matchBundleIds": [], "matchUrlPatterns": [],
+            "buttons": [esc()] + media_core() + [
+                btn("", icon="speaker.slash.fill", media="mute", width=44),
+                {"type": "widget", "widget": "time", "label": "", "align": "center"},
+                {"type": "widget", "widget": "dnd", "label": "", "align": "center"},
+                brightness(),
+                volume(),
+            ],
+        },
+    ]
+    for p in profiles:
+        p.setdefault("enabled", True)
+        p.setdefault("fallback", False)
+        for i, b in enumerate(p["buttons"]):
+            b.setdefault("id", f"b{i + 1}")
+    return {"version": 1, "settings": {"urlPollSeconds": 1.0}, "profiles": copy.deepcopy(profiles)}

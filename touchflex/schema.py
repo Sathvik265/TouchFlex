@@ -1,0 +1,400 @@
+"""Validation and normalisation of ~/.touchflex/profiles.json.
+
+Everything that reaches the compiler goes through `normalize_store`, which
+either returns a clean copy (unknown keys dropped, defaults filled in) or
+raises `ValidationError` with a list of human-readable problems.
+
+Shell / AppleScript sources are user-authored text and are stored verbatim;
+nothing is ever concatenated into them by TouchFlex.
+"""
+import base64
+import binascii
+import copy
+import re
+
+from . import keys
+
+SCHEMA_VERSION = 1
+
+MAX_PROFILES = 100
+MAX_BUTTONS = 60
+MAX_LABEL = 40
+MAX_NAME = 60
+MAX_SCRIPT = 20_000
+MAX_PNG_B64 = 300_000
+MAX_PATTERNS = 50
+
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+BUNDLE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-_]{0,199}$")
+COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+SF_RE = re.compile(r"^[a-z0-9][a-z0-9.]{0,79}$")
+URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]{0,30}:\S+$")
+HOST_PATTERN_RE = re.compile(r"^(?:\*\.)?[a-z0-9.\-]+(?::\d+)?(?:/[^\s]*)?$")
+CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+BUTTON_TYPES = ("button", "volume", "brightness", "scriptTitle", "widget")
+ALIGNS = ("left", "center", "right")
+ACTION_KINDS = ("none", "keyCombo", "media", "shell", "appleScript", "openUrl")
+# Built-in MTMR item types that need no extra parameters (MTMR 0.28,
+# ItemsParsing.swift ItemType + SupportedTypesHolder + TouchBarController).
+WIDGETS = {
+    "escape": "esc key",
+    "exitTouchbar": "hide MTMR (show system bar)",
+    "time": "clock (timeButton)",
+    "battery": "battery",
+    "cpu": "CPU load",
+    "music": "now playing",
+    "dnd": "Do Not Disturb toggle",
+    "darkMode": "dark mode toggle",
+    "nightShift": "Night Shift toggle",
+    "inputsource": "keyboard input source",
+    "network": "network speed",
+    "sleep": "sleep Mac",
+    "displaySleep": "sleep display",
+}
+# Browsers whose active-tab URL can be read via AppleScript (verified in the
+# apps' scripting dictionaries: Chromium "active tab"/"URL", Safari
+# "current tab"/"URL").
+BROWSERS = {
+    "com.brave.Browser": "chromium",
+    "com.google.Chrome": "chromium",
+    "com.google.Chrome.beta": "chromium",
+    "com.microsoft.edgemac": "chromium",
+    "com.vivaldi.Vivaldi": "chromium",
+    "org.chromium.Chromium": "chromium",
+    "com.apple.Safari": "safari",
+    "com.apple.SafariTechnologyPreview": "safari",
+}
+
+
+class ValidationError(ValueError):
+    def __init__(self, problems):
+        self.problems = list(problems)
+        super().__init__("; ".join(self.problems))
+
+
+def _str(v, path, problems, *, maxlen, required=False, allow_empty=True):
+    if v is None:
+        if required:
+            problems.append(f"{path}: required")
+        return None if not required else ""
+    if not isinstance(v, str):
+        problems.append(f"{path}: must be a string")
+        return ""
+    if len(v) > maxlen:
+        problems.append(f"{path}: longer than {maxlen} characters")
+    if not allow_empty and not v.strip():
+        problems.append(f"{path}: must not be empty")
+    return v
+
+
+def _python_regex_ok(pattern):
+    try:
+        re.compile(pattern)
+        return True
+    except re.error:
+        return False
+
+
+def normalize_action(a, path, problems):
+    if a is None:
+        return {"kind": "none"}
+    if not isinstance(a, dict):
+        problems.append(f"{path}: must be an object")
+        return {"kind": "none"}
+    kind = a.get("kind", "none")
+    if kind not in ACTION_KINDS:
+        problems.append(f"{path}.kind: unknown action kind {kind!r}")
+        return {"kind": "none"}
+    if kind == "none":
+        return {"kind": "none"}
+    if kind == "keyCombo":
+        combo = a.get("combo")
+        try:
+            key, mods = keys.parse_combo(combo)
+            return {"kind": "keyCombo", "combo": keys.format_combo(key, mods)}
+        except ValueError as e:
+            problems.append(f"{path}.combo: {e}")
+            return {"kind": "none"}
+    if kind == "media":
+        k = a.get("key")
+        if k not in keys.MEDIA_KEYS:
+            problems.append(f"{path}.key: unknown media key {k!r}")
+            return {"kind": "none"}
+        return {"kind": "media", "key": k}
+    if kind == "shell":
+        cmd = _str(a.get("command"), f"{path}.command", problems,
+                   maxlen=MAX_SCRIPT, required=True, allow_empty=False)
+        if cmd and "\x00" in cmd:
+            problems.append(f"{path}.command: contains NUL")
+        return {"kind": "shell", "command": cmd or ""}
+    if kind == "appleScript":
+        src = _str(a.get("script"), f"{path}.script", problems,
+                   maxlen=MAX_SCRIPT, required=True, allow_empty=False)
+        if src and "\x00" in src:
+            problems.append(f"{path}.script: contains NUL")
+        return {"kind": "appleScript", "script": src or ""}
+    if kind == "openUrl":
+        url = _str(a.get("url"), f"{path}.url", problems, maxlen=2000, required=True)
+        if url and not URL_SCHEME_RE.match(url):
+            problems.append(f"{path}.url: must look like scheme:target with no spaces")
+        if url and url.lower().startswith(("javascript:", "file:")):
+            problems.append(f"{path}.url: javascript:/file: URLs are not allowed")
+        return {"kind": "openUrl", "url": url or ""}
+    return {"kind": "none"}  # pragma: no cover
+
+
+def normalize_icon(icon, path, problems):
+    if icon in (None, "", {}):
+        return None
+    if isinstance(icon, str):  # shorthand: "sf:play.fill", "emoji:🎬", "png:..."
+        if ":" not in icon:
+            problems.append(f"{path}: use sf:NAME, emoji:X or png:BASE64")
+            return None
+        kind, value = icon.split(":", 1)
+        icon = {"kind": kind, "value": value}
+    if not isinstance(icon, dict):
+        problems.append(f"{path}: must be an object")
+        return None
+    kind, value = icon.get("kind"), icon.get("value")
+    if kind == "sf":
+        if not isinstance(value, str) or not SF_RE.match(value):
+            problems.append(f"{path}.value: invalid SF Symbol name")
+            return None
+        return {"kind": "sf", "value": value}
+    if kind == "emoji":
+        if not isinstance(value, str) or not (0 < len(value) <= 8) or CONTROL_CHARS_RE.search(value):
+            problems.append(f"{path}.value: emoji must be 1-8 characters")
+            return None
+        return {"kind": "emoji", "value": value}
+    if kind == "png":
+        if not isinstance(value, str) or len(value) > MAX_PNG_B64:
+            problems.append(f"{path}.value: PNG must be base64 under {MAX_PNG_B64} chars")
+            return None
+        v = value.split(",", 1)[1] if value.startswith("data:") else value
+        try:
+            raw = base64.b64decode(v, validate=True)
+        except (binascii.Error, ValueError):
+            problems.append(f"{path}.value: not valid base64")
+            return None
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            problems.append(f"{path}.value: not a PNG image")
+            return None
+        return {"kind": "png", "value": v}
+    problems.append(f"{path}.kind: must be sf, emoji or png")
+    return None
+
+
+def normalize_button(b, path, problems):
+    if not isinstance(b, dict):
+        problems.append(f"{path}: must be an object")
+        return None
+    t = b.get("type", "button")
+    if t not in BUTTON_TYPES:
+        problems.append(f"{path}.type: unknown type {t!r}")
+        return None
+    out = {"type": t}
+    bid = b.get("id")
+    if bid is not None:
+        if not isinstance(bid, str) or not ID_RE.match(bid):
+            problems.append(f"{path}.id: must match {ID_RE.pattern}")
+        else:
+            out["id"] = bid
+    label = _str(b.get("label", ""), f"{path}.label", problems, maxlen=MAX_LABEL) or ""
+    if CONTROL_CHARS_RE.search(label):
+        problems.append(f"{path}.label: contains control characters")
+    out["label"] = label
+    out["icon"] = normalize_icon(b.get("icon"), f"{path}.icon", problems)
+    color = b.get("color")
+    if color in (None, ""):
+        out["color"] = None
+    elif isinstance(color, str) and COLOR_RE.match(color):
+        out["color"] = color.lower()
+    else:
+        problems.append(f"{path}.color: must be #RRGGBB or #AARRGGBB")
+        out["color"] = None
+    width = b.get("width")
+    if width in (None, ""):
+        out["width"] = None
+    elif isinstance(width, (int, float)) and not isinstance(width, bool) and 10 <= width <= 1000:
+        out["width"] = int(width)
+    else:
+        problems.append(f"{path}.width: must be a number between 10 and 1000")
+        out["width"] = None
+    align = b.get("align", "center")
+    if align not in ALIGNS:
+        problems.append(f"{path}.align: must be left, center or right")
+        align = "center"
+    out["align"] = align
+    bordered = b.get("bordered", True)
+    if not isinstance(bordered, bool):
+        problems.append(f"{path}.bordered: must be true/false")
+        bordered = True
+    out["bordered"] = bordered
+
+    if t == "button":
+        out["action"] = normalize_action(b.get("action"), f"{path}.action", problems)
+        out["longAction"] = normalize_action(b.get("longAction"), f"{path}.longAction", problems)
+        if not label and out["icon"] is None:
+            problems.append(f"{path}: a button needs a label or an icon")
+    elif t == "scriptTitle":
+        lang = b.get("lang", "appleScript")
+        if lang not in ("appleScript", "shell"):
+            problems.append(f"{path}.lang: must be appleScript or shell")
+            lang = "appleScript"
+        out["lang"] = lang
+        out["source"] = _str(b.get("source"), f"{path}.source", problems,
+                             maxlen=MAX_SCRIPT, required=True, allow_empty=False) or ""
+        ri = b.get("refreshInterval", 5)
+        if not isinstance(ri, (int, float)) or isinstance(ri, bool) or not (0.5 <= ri <= 86400):
+            problems.append(f"{path}.refreshInterval: must be 0.5..86400 seconds")
+            ri = 5
+        out["refreshInterval"] = ri
+        out["action"] = normalize_action(b.get("action"), f"{path}.action", problems)
+        out["longAction"] = normalize_action(b.get("longAction"), f"{path}.longAction", problems)
+    elif t == "widget":
+        w = b.get("widget")
+        if w not in WIDGETS:
+            problems.append(f"{path}.widget: unknown widget {w!r}")
+            w = "escape"
+        out["widget"] = w
+    return out
+
+
+def normalize_match_ids(ids, path, problems):
+    if ids is None:
+        return []
+    if not isinstance(ids, list) or len(ids) > MAX_PATTERNS:
+        problems.append(f"{path}: must be a list (max {MAX_PATTERNS})")
+        return []
+    out = []
+    for i, s in enumerate(ids):
+        p = f"{path}[{i}]"
+        if not isinstance(s, str) or not s.strip():
+            problems.append(f"{p}: must be a non-empty string")
+            continue
+        s = s.strip()
+        if s.startswith("re:"):
+            rx = s[3:]
+            if not rx or len(rx) > 300 or CONTROL_CHARS_RE.search(rx) or not _python_regex_ok(rx):
+                problems.append(f"{p}: invalid regular expression")
+                continue
+        elif not BUNDLE_ID_RE.match(s):
+            problems.append(f"{p}: not a bundle identifier (prefix regexes with 're:')")
+            continue
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def normalize_url_patterns(pats, path, problems):
+    if pats is None:
+        return []
+    if not isinstance(pats, list) or len(pats) > MAX_PATTERNS:
+        problems.append(f"{path}: must be a list (max {MAX_PATTERNS})")
+        return []
+    out = []
+    for i, s in enumerate(pats):
+        p = f"{path}[{i}]"
+        if not isinstance(s, str) or not s.strip():
+            problems.append(f"{p}: must be a non-empty string")
+            continue
+        s = s.strip()
+        if s.startswith("re:"):
+            if len(s) > 300 or not _python_regex_ok(s[3:]):
+                problems.append(f"{p}: invalid regular expression")
+                continue
+        else:
+            s = s.lower()
+            if not HOST_PATTERN_RE.match(s):
+                problems.append(f"{p}: use a host like 'youtube.com' or 'youtube.com/watch'")
+                continue
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def normalize_profile(p, path, problems):
+    if not isinstance(p, dict):
+        problems.append(f"{path}: must be an object")
+        return None
+    out = {}
+    pid = p.get("id")
+    if not isinstance(pid, str) or not ID_RE.match(pid):
+        problems.append(f"{path}.id: must match {ID_RE.pattern}")
+        pid = "invalid"
+    out["id"] = pid
+    name = _str(p.get("name"), f"{path}.name", problems, maxlen=MAX_NAME,
+                required=True, allow_empty=False) or pid
+    if CONTROL_CHARS_RE.search(name):
+        problems.append(f"{path}.name: contains control characters")
+    out["name"] = name
+    enabled = p.get("enabled", True)
+    out["enabled"] = enabled if isinstance(enabled, bool) else True
+    fb = p.get("fallback", False)
+    out["fallback"] = fb if isinstance(fb, bool) else False
+    out["matchBundleIds"] = normalize_match_ids(p.get("matchBundleIds"), f"{path}.matchBundleIds", problems)
+    out["matchUrlPatterns"] = normalize_url_patterns(p.get("matchUrlPatterns"), f"{path}.matchUrlPatterns", problems)
+    buttons = p.get("buttons", [])
+    if not isinstance(buttons, list):
+        problems.append(f"{path}.buttons: must be a list")
+        buttons = []
+    if len(buttons) > MAX_BUTTONS:
+        problems.append(f"{path}.buttons: at most {MAX_BUTTONS} buttons")
+    out["buttons"] = [nb for i, b in enumerate(buttons[:MAX_BUTTONS])
+                      if (nb := normalize_button(b, f"{path}.buttons[{i}]", problems))]
+    ids = [b["id"] for b in out["buttons"] if "id" in b]
+    if len(ids) != len(set(ids)):
+        problems.append(f"{path}.buttons: duplicate button ids")
+    return out
+
+
+def normalize_store(data):
+    """Validate a whole profiles document. Returns a normalised deep copy."""
+    problems = []
+    if not isinstance(data, dict):
+        raise ValidationError(["document must be a JSON object"])
+    version = data.get("version", SCHEMA_VERSION)
+    if version != SCHEMA_VERSION:
+        problems.append(f"version: unsupported schema version {version!r}")
+    profiles = data.get("profiles")
+    if not isinstance(profiles, list):
+        raise ValidationError(problems + ["profiles: must be a list"])
+    if len(profiles) > MAX_PROFILES:
+        problems.append(f"profiles: at most {MAX_PROFILES}")
+    out_profiles = [np for i, p in enumerate(profiles[:MAX_PROFILES])
+                    if (np := normalize_profile(p, f"profiles[{i}]", problems))]
+    ids = [p["id"] for p in out_profiles]
+    dupes = {i for i in ids if ids.count(i) > 1}
+    if dupes:
+        problems.append(f"profiles: duplicate ids {sorted(dupes)}")
+    fallbacks = [p["id"] for p in out_profiles if p["fallback"] and p["enabled"]]
+    if len(fallbacks) > 1:
+        problems.append(f"profiles: only one enabled fallback profile allowed (got {fallbacks})")
+    for p in out_profiles:
+        if p["fallback"] and (p["matchBundleIds"] or p["matchUrlPatterns"]):
+            problems.append(f"profile {p['id']}: a fallback profile cannot have match rules")
+    # The same exact bundle id in two enabled profiles would show both
+    # layouts at once in MTMR (items from both pass matchAppId).
+    seen = {}
+    for p in out_profiles:
+        if not p["enabled"]:
+            continue
+        for bid in p["matchBundleIds"]:
+            if bid.startswith("re:"):
+                continue
+            if bid in seen:
+                problems.append(f"bundle id {bid} is used by both '{seen[bid]}' and '{p['id']}'")
+            seen[bid] = p["id"]
+    settings = data.get("settings") or {}
+    if not isinstance(settings, dict):
+        problems.append("settings: must be an object")
+        settings = {}
+    poll = settings.get("urlPollSeconds", 1.0)
+    if not isinstance(poll, (int, float)) or isinstance(poll, bool) or not (0.3 <= poll <= 30):
+        problems.append("settings.urlPollSeconds: must be 0.3..30")
+        poll = 1.0
+    if problems:
+        raise ValidationError(problems)
+    return {"version": SCHEMA_VERSION, "settings": {"urlPollSeconds": poll},
+            "profiles": copy.deepcopy(out_profiles)}
