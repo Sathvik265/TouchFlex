@@ -449,6 +449,9 @@ function wire() {
   $("p-enabled").addEventListener("change", (e) => { const p = profile(); p.enabled = e.target.checked; changed(); });
   const addApp = () => {
     const p = profile(); const v = $("app-search").value.trim(); if (!v) return;
+    if (!v.startsWith("re:") && !/^[A-Za-z0-9][A-Za-z0-9.\-_]{0,199}$/.test(v)) {
+      toast("That is not a bundle id (e.g. com.apple.Safari). Prefix regular expressions with re:", true); return;
+    }
     const owner = S.store.profiles.find((q) => q !== p && q.enabled && q.matchBundleIds.includes(v));
     if (owner) { toast(`${v} is already used by "${owner.name}". Remove it there first.`, true); return; }
     if (!p.matchBundleIds.includes(v)) p.matchBundleIds.push(v);
