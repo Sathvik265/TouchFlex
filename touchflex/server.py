@@ -22,8 +22,8 @@ import re
 import subprocess
 from urllib.parse import parse_qs, urlsplit
 
-from . import compiler, icons, keys, macos, mtmr, presets, schema, store, tabs
-from .defaults import MY_PROFILE_ID, current_mtmr_profile, default_store
+from . import cards, compiler, icons, keys, macos, mtmr, palettes, presets, schema, store, tabs
+from .defaults import MY_PROFILE_ID, builtin_presets, builtin_profile, current_mtmr_profile, default_store
 from .engine import ENGINE, load_state
 from .schema import ValidationError
 
@@ -51,6 +51,8 @@ def palette():
         "iconSizeRange": schema.ICON_SIZE_RANGE,
         "widthScaleRange": schema.WIDTH_SCALE_RANGE,
         "mtmrTypes": sorted(mtmr.VALID_TYPES),
+        "categories": palettes.categories(),
+        "apps": palettes.apps(),
     }
 
 
@@ -155,8 +157,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/compiled":
                 return self._send(HTTPStatus.OK, ENGINE.compiled_bytes())
             if path == "/api/presets":
-                return self._json({"presets": presets.list_presets(), "license": "Unlicense (public domain)",
+                builtin = [{"id": k, "name": v["name"], "description": v["description"],
+                            "binds": v["matchBundleIds"] or v["matchUrlPatterns"]} for k, v in builtin_presets().items()]
+                return self._json({"presets": presets.list_presets(), "builtin": builtin, "license": "Unlicense (public domain)",
                                    "source": "https://github.com/Toxblh/MTMR-presets"})
+            if path == "/api/card":
+                return self._card(parse_qs(urlsplit(self.path).query))
+            if path == "/api/claude":
+                return self._json(claude_status())
             if path.startswith("/presets/"):
                 return self._preset_file(path[len("/presets/"):])
             if path == "/api/export":
@@ -222,6 +230,12 @@ class Handler(BaseHTTPRequestHandler):
                 ok = macos.screen_capture_allowed(request=True)
                 ENGINE.watch["screenCapture"] = ok
                 return self._json({"allowed": ok})
+            if path == "/api/presets/builtin":
+                return self._install_builtin(body)
+            if path == "/api/claude/connect":
+                if body.get("confirm") is not True:
+                    return self._error(HTTPStatus.BAD_REQUEST, "confirm: true required")
+                return self._json(claude_connect(body.get("disconnect") is True))
             if path == "/api/presets/import":
                 return self._import_preset(body)
             if path == "/api/import-current-mtmr":
@@ -367,6 +381,84 @@ class Handler(BaseHTTPRequestHandler):
         st = store.save(cur)
         return self._json({"store": st, "widths": preview(st), "profileId": pid, "created": True})
 
+    def _install_builtin(self, body):
+        """Add a TouchFlex preset; it takes over its app/URL from other profiles."""
+        pid = body.get("id")
+        if pid not in builtin_presets():
+            return self._error(HTTPStatus.NOT_FOUND, "no such preset")
+        prof = builtin_profile(pid)
+        cur = store.load()
+        notes = []
+        for p in cur["profiles"]:
+            if p["id"] == prof["id"]:
+                continue
+            taken = [b for b in p["matchBundleIds"] if b in prof["matchBundleIds"]]
+            same_url = [u for u in p["matchUrlPatterns"] if u in prof["matchUrlPatterns"]]
+            if taken:
+                p["matchBundleIds"] = [b for b in p["matchBundleIds"] if b not in taken]
+                notes.append(f"moved {', '.join(taken)} from '{p['name']}'")
+            if same_url:
+                p["matchUrlPatterns"] = [u for u in p["matchUrlPatterns"] if u not in same_url]
+                notes.append(f"moved {', '.join(same_url)} from '{p['name']}'")
+            if (taken or same_url) and not p["matchBundleIds"] and not p["matchUrlPatterns"] and not p["fallback"] and p["enabled"]:
+                p["enabled"] = False
+                notes.append(f"disabled '{p['name']}' (nothing left to match)")
+        existing = next((i for i, p in enumerate(cur["profiles"]) if p["id"] == prof["id"]), None)
+        if existing is not None:
+            cur["profiles"][existing] = prof
+        else:
+            fb = next((i for i, p in enumerate(cur["profiles"]) if p["fallback"]), len(cur["profiles"]))
+            cur["profiles"].insert(fb, prof)
+        st = store.save(cur)
+        return self._json({"store": st, "widths": preview(st), "profileId": prof["id"], "notes": notes})
+
+    def _card(self, q):
+        """Preview image of a card: the live picture when the agent has drawn
+        one, otherwise a sample rendered with the real renderer."""
+        kind = (q.get("kind") or [""])[0]
+        source = (q.get("source") or [""])[0]
+        style = (q.get("style") or [""])[0]
+        try:
+            width = int(float((q.get("width") or ["0"])[0]))
+        except ValueError:
+            width = 0
+        if kind not in ("nowPlaying", "claudeUsage") or not (40 <= width <= 1000):
+            return self._error(HTTPStatus.BAD_REQUEST, "bad card")
+        if kind == "nowPlaying" and source not in schema.PLAYER_SOURCES:
+            return self._error(HTTPStatus.BAD_REQUEST, "bad source")
+        if kind == "claudeUsage" and not re.fullmatch(r"(bars|big)-(used|left)", style):
+            return self._error(HTTPStatus.BAD_REQUEST, "bad style")
+        base = cards.card_base(kind, "claude" if kind == "claudeUsage" else source, width, style if kind == "claudeUsage" else "")
+        try:
+            with open(base + ".state") as f:
+                live = f.read().startswith("show")
+        except OSError:
+            live = False
+        if live and os.path.exists(base + ".png"):
+            return self._png(base + ".png")
+        sample = os.path.join(icons.cache_dir("cardsamples"), os.path.basename(base) + ".png")
+        if not os.path.exists(sample):
+            try:
+                if kind == "nowPlaying":
+                    demo = {"spotify": ("I Can't Wait To Get There", "The Weeknd"), "music": ("infinite source", "Deftones"),
+                            "youtube": ("Video title", "Channel name")}[source]
+                    icons.run_jobs([{"op": "nowplaying", "w": width, "art": None, "title": demo[0], "artist": demo[1],
+                                     "elapsed": 99, "duration": 213, "playing": True, "accent": cards.ACCENT[source].lstrip("#"),
+                                     "out": sample}])
+                else:
+                    st, show = style.split("-")
+                    rows = [{"label": "5h", "pct": 42 if show == "used" else 58, "reset": "2h13m"},
+                            {"label": "7d", "pct": 18 if show == "used" else 82, "reset": "4d2h"}]
+                    usage = cards.read_claude_usage()
+                    if usage and usage["rows"]:
+                        rows = cards.usage_rows(usage, show)
+                    icons.run_jobs([{"op": "usage", "w": width, "style": st, "showLeft": show == "left", "rows": rows, "out": sample}])
+            except icons.IconError as e:
+                return self._error(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+        if not os.path.exists(sample):
+            return self._error(HTTPStatus.NOT_FOUND, "no preview")
+        return self._png(sample)
+
     def _preset_file(self, rel):
         """Screenshots/icons from the vendored preset library (images only)."""
         from urllib.parse import unquote
@@ -400,6 +492,59 @@ def make_server(port=DEFAULT_PORT):
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     return srv
+
+
+CLAUDE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_statusline.py")
+
+
+def claude_settings_path():
+    return os.environ.get("TOUCHFLEX_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
+
+
+def _read_claude_settings():
+    try:
+        with open(claude_settings_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return {}
+
+
+def claude_status():
+    try:
+        sl = _read_claude_settings().get("statusLine")
+    except ValueError:
+        sl = None
+    ours = isinstance(sl, dict) and CLAUDE_SCRIPT in str(sl.get("command", ""))
+    return {"connected": ours, "otherStatusLine": bool(sl) and not ours, "usage": cards.read_claude_usage(),
+            "settingsPath": claude_settings_path()}
+
+
+def claude_connect(disconnect=False):
+    """Add (or remove) TouchFlex's status line in Claude Code's user settings.
+    Refuses to replace a status line the user already has; keeps a backup."""
+    import shutil
+    import sys
+    path = claude_settings_path()
+    d = _read_claude_settings()
+    st = claude_status()
+    if disconnect:
+        if st["connected"]:
+            d.pop("statusLine", None)
+    else:
+        if st["otherStatusLine"]:
+            raise ValueError("Claude Code already has a statusLine; TouchFlex will not replace it. "
+                             f"Add `{sys.executable} {CLAUDE_SCRIPT}` to your own status line script instead.")
+        d["statusLine"] = {"type": "command", "command": f'"{sys.executable}" "{CLAUDE_SCRIPT}"'}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        shutil.copy2(path, path + ".touchflex-backup")
+    tmp = path + ".touchflex-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+    return claude_status()
 
 
 def battery():

@@ -58,12 +58,12 @@ class WatcherTest(SandboxTest):
             ("com.brave.Browser", "https://example.com"),  # back to normal
         ])
         self.assertEqual(len(writes), 2)
-        # first write: the YouTube "k" (play/pause) button now matches Brave
-        k = [i for i in writes[0] if i.get("actions", [{}])[0] == {"trigger": "singleTap", "action": "keyPress", "keycode": 0x28}
-             and i["matchAppId"] == "^(?:com\\.brave\\.Browser)$"]
-        self.assertEqual(len(k), 1)
+        # first write: the YouTube player (JS play/pause in the active tab) now runs in Brave
+        yt = lambda items: [i for i in items if i.get("type") == "appleScriptTitledButton"
+                            and "querySelector('video')" in json.dumps(i) and "com.brave.Browser" in json.dumps(i)]
+        self.assertTrue(yt(writes[0]))
         # second write: back to normal, YouTube profile not emitted at all
-        self.assertFalse(any(i.get("actions", [{}])[0] == {"trigger": "singleTap", "action": "keyPress", "keycode": 0x28} for i in writes[1]))
+        self.assertFalse(yt(writes[1]))
         self.assertEqual(eng.overrides, {})
 
     def test_first_run_without_profiles_json(self):

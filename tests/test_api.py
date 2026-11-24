@@ -44,7 +44,9 @@ class ApiTest(SandboxTest):
         st, body, r = self.req("GET", "/api/state")
         self.assertEqual(st, 200)
         profiles = {p["id"]: p for p in body["store"]["profiles"]}
-        self.assertEqual(len(profiles), 14)
+        self.assertEqual(len(profiles), 16)
+        self.assertIn("apple-music", profiles)
+        self.assertIn("claude", profiles)
         # the sandbox's original items.json became the enabled fallback
         self.assertTrue(profiles["my-mtmr"]["fallback"] and profiles["my-mtmr"]["enabled"])
         self.assertEqual(profiles["my-mtmr"]["buttons"][0]["item"]["type"], "escape")
@@ -221,6 +223,31 @@ class ApiTest(SandboxTest):
         st, body, _ = self.req("GET", "/api/system")
         self.assertEqual(st, 200)
         self.assertIn("tabs", body)
+
+    def test_builtin_preset_takes_over_app(self):
+        _, body, _ = self.req("GET", "/api/presets")
+        self.assertEqual({b["id"] for b in body["builtin"]}, {"spotify-player", "music-player", "youtube-player", "claude-usage"})
+        # make another profile own Apple Music first
+        _, state, _ = self.req("GET", "/api/state")
+        store = state["store"]
+        store["profiles"] = [p for p in store["profiles"] if p["id"] != "apple-music"]
+        mp = next(p for p in store["profiles"] if p["id"] == "media-players")
+        mp["matchBundleIds"].append("com.apple.Music")
+        self.assertEqual(self.req("PUT", "/api/profiles", body=store)[0], 200)
+        st, res, _ = self.req("POST", "/api/presets/builtin", body={"id": "music-player"})
+        self.assertEqual(st, 200, res)
+        prof = {p["id"]: p for p in res["store"]["profiles"]}
+        self.assertEqual(prof["apple-music"]["matchBundleIds"], ["com.apple.Music"])
+        self.assertNotIn("com.apple.Music", prof["media-players"]["matchBundleIds"])
+        self.assertTrue(any("com.apple.Music" in n for n in res["notes"]))
+        st, _, _ = self.req("POST", "/api/presets/builtin", body={"id": "nope"})
+        self.assertEqual(st, 404)
+
+    def test_card_endpoint_validation(self):
+        for bad in ("kind=x&width=300", "kind=nowPlaying&width=5&source=spotify", "kind=nowPlaying&width=300&source=tidal",
+                    "kind=claudeUsage&width=150&style=../x"):
+            st, _, _ = self.req("GET", "/api/card?" + bad)
+            self.assertEqual(st, 400, bad)
 
     def test_compiled_and_palette(self):
         st, body, _ = self.req("GET", "/api/compiled")

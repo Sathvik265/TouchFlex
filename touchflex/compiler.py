@@ -24,7 +24,7 @@ import json
 import re
 
 from . import keys
-from .schema import BROWSERS, TAB_WIDGETS, normalize_store
+from .schema import BROWSERS, CARD_WIDGETS, TAB_WIDGETS, normalize_store
 
 ITEM_SPACING_PT = 8  # rough gap between MTMR buttons (preview only)
 
@@ -264,6 +264,9 @@ def _render_jobs(store, patterns):
                 job = _sf_job(ctx, b)
                 if job:
                     jobs.add(job)
+            if b["type"] == "widget" and b["widget"] == "player":
+                for job in _player_icon_jobs(ctx, b):
+                    jobs.add(job)
             if b["type"] == "mtmr" and isinstance(b["item"].get("image"), dict) and "systemName" in b["item"]["image"]:
                 size = b.get("iconSize") or ctx.pick({}, "iconSize")
                 if size or b.get("iconColor"):
@@ -295,6 +298,8 @@ def compile_items(store, overrides=None, warnings=None):
         for b in p["buttons"]:
             if b["type"] == "widget" and b["widget"] in TAB_WIDGETS:
                 items.extend(_tab_items(ctx, b, p, pat, overrides or {}))
+            elif b["type"] == "widget" and b["widget"] in CARD_WIDGETS:
+                items.extend(_card_items(ctx, b, p, pat, overrides or {}))
             else:
                 items.append(compile_button(b, pat, ctx))
     return items
@@ -326,6 +331,132 @@ def _tab_items(ctx, b, p, pattern, overrides):
         for it in tabs.slot_items(bid, b["widget"], b.get("params") or {}, width, b.get("color"), b["align"]):
             it["matchAppId"] = match
             out.append(it)
+    return out
+
+
+PLAYER_ICONS = {"playPause": ("play.fill", "pause.fill"), "like": ("heart", "heart.fill"),
+                "next": ("forward.end.fill",), "previous": ("backward.end.fill",),
+                "back10": ("gobackward.10",), "forward10": ("goforward.10",)}
+
+
+def card_width(ctx, b):
+    from . import cards
+    w = b.get("width") or (170 if b["widget"] == "claudeUsage" and (b.get("params") or {}).get("style") == "big"
+                           else cards.CARD_WIDTHS.get(b["widget"], 44))
+    return ctx.scale_width(w)
+
+
+def _player_icon_jobs(ctx, b):
+    from . import cards
+    params = b.get("params") or {}
+    control, source = params.get("control", "playPause"), params.get("source", "spotify")
+    size = ctx.pick(b, "iconSize") or 16
+    color = (ctx.pick(b, "iconColor") or "#ffffff").lower()
+    names = PLAYER_ICONS[control]
+    if source == "spotify" and control == "like":
+        return [("heart.fill", size, "#1ed760")]
+    if len(names) == 2:
+        on = cards.ACCENT[source] if control == "like" else color
+        return [(names[0], size, color), (names[1], size, on.lower())]
+    return [(names[0], size, color)]
+
+
+def _sf(ctx, job):
+    from . import icons
+    png = ctx.rendered.get(job)
+    return png if png else icons.render_sf(*job)
+
+
+def _card_items(ctx, b, p, pattern, overrides):
+    """nowPlaying / player / claudeUsage -> MTMR items (see cards.py)."""
+    from . import cards, icons
+    params = b.get("params") or {}
+    kind = b["widget"]
+    if kind == "claudeUsage":
+        w = card_width(ctx, b)
+        it = cards.card_item("claudeUsage", "claude", w, b["align"],
+                             'tell application id "com.anthropic.claudefordesktop" to activate',
+                             style=params.get("style", "bars") + "-" + params.get("show", "used"))
+        it["matchAppId"] = pattern
+        return [it]
+    source = params.get("source", "spotify")
+    if source == "youtube":
+        browsers = tab_browsers(p, overrides)
+        if not browsers and not p["matchUrlPatterns"]:
+            ctx.warn(f"YouTube {kind} in '{p['name']}' does nothing: the profile is not bound to a browser or YouTube URL")
+            return []
+        targets = [(bid, combine_match(pattern, "^" + _escape(bid) + "$")) for bid in browsers]
+    else:
+        targets = [(None, pattern)]
+    out = []
+    for browser, match in targets:
+        if kind == "nowPlaying":
+            w = card_width(ctx, b)
+            tap = params.get("tap", "playPause")
+            tap_script = (cards.control_script(source, "playPause", browser) if tap == "playPause"
+                          else (f'tell application id "{cards.APP_IDS[source]}" to activate' if tap == "open" and source in cards.APP_IDS
+                                else None))
+            it = cards.card_item("nowPlaying", source, w, b["align"], tap_script)
+        else:
+            control = params.get("control", "playPause")
+            size = ctx.pick(b, "iconSize") or 16
+            color = ctx.pick(b, "iconColor") or "#ffffff"
+            names = PLAYER_ICONS[control]
+            if source == "spotify" and control == "like":
+                # Spotify's AppleScript has no "liked" property: use its own shortcut (needs Accessibility).
+                it = {"type": "staticButton", "title": "", "image": {"base64": _sf(ctx, ("heart.fill", size, "#1ed760")) or ""},
+                      "actions": [{"trigger": "singleTap", "action": "keyCombo", "keycode": 11, "modifiers": ["option", "shift"]}]}
+            elif len(names) == 2:
+                j = _player_icon_jobs(ctx, b)
+                imgs = [_sf(ctx, j[0]), _sf(ctx, j[1])]
+                it = {"type": "appleScriptTitledButton", "source": {"inline": cards.state_script(source, control, browser)},
+                      "refreshInterval": 1.0, "image": {"base64": imgs[0]},
+                      "alternativeImages": {"a": {"base64": imgs[0]}, "b": {"base64": imgs[1]}},
+                      "actions": [{"trigger": "singleTap", "action": "appleScript",
+                                   "actionAppleScript": {"inline": cards.control_script(source, control, browser)}}]}
+            else:
+                it = {"type": "staticButton", "title": "", "image": {"base64": _sf(ctx, _player_icon_jobs(ctx, b)[0])},
+                      "actions": [{"trigger": "singleTap", "action": "appleScript",
+                                   "actionAppleScript": {"inline": cards.control_script(source, control, browser)}}]}
+            it["width"] = ctx.scale_width(b.get("width") or (56 if control == "playPause" else 44))
+            it["align"] = b["align"]
+            it["bordered"] = b.get("bordered", True)
+            if b.get("color"):
+                it["background"] = b["color"]
+        it["matchAppId"] = match
+        out.append(it)
+    return out
+
+
+def card_widgets(store, overrides=None):
+    """Cards the agent must keep drawn: [{kind, source, width, style, params, profile, browsers}]."""
+    out, seen = [], set()
+    st = store.get("settings", {})
+    for p in store["profiles"]:
+        if not p["enabled"]:
+            continue
+        ctx = Ctx(st, p, {}, None)
+        for b in p["buttons"]:
+            if b["type"] != "widget" or b["widget"] not in ("nowPlaying", "claudeUsage"):
+                continue
+            params = b.get("params") or {}
+            w = card_width(ctx, b)
+            if b["widget"] == "claudeUsage":
+                src, style = "claude", params.get("style", "bars") + "-" + params.get("show", "used")
+            else:
+                src, style = params.get("source", "spotify"), ""
+            key = (b["widget"], src, w, style)
+            entry = {"kind": b["widget"], "source": src, "width": w, "style": style, "params": params,
+                     "profile": p["id"], "browsers": tab_browsers(p, overrides) or (list(BROWSERS) if p["matchUrlPatterns"] else [])}
+            if key in seen:
+                for e in out:
+                    if (e["kind"], e["source"], e["width"], e["style"]) == key:
+                        e.setdefault("profiles", {e["profile"]}).add(p["id"])
+                        e["browsers"] = sorted(set(e["browsers"]) | set(entry["browsers"]))
+                continue
+            seen.add(key)
+            entry["profiles"] = {p["id"]}
+            out.append(entry)
     return out
 
 

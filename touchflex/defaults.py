@@ -97,24 +97,83 @@ def browser_buttons(next_tab, prev_tab, copy_script):
     ]
 
 
+# ---------------------------------------------------------------- player / Claude presets
+# Laid out like the reference designs: transport controls, a now-playing card
+# (artwork, title, artist, time, progress), like, mute and the volume slider.
+def _w(widget, align="center", width=None, color=None, **params):
+    b = {"type": "widget", "widget": widget, "label": "", "align": align, "params": params}
+    if width:
+        b["width"] = width
+    if color:
+        b["color"] = color
+    return b
+
+
+def player_buttons(source, accent):
+    return [
+        esc(),
+        _w("player", source=source, control="previous", width=50),
+        _w("player", source=source, control="playPause", width=60, color=accent),
+        _w("player", source=source, control="next", width=50),
+        _w("nowPlaying", source=source, width=330, showArtwork=True, showTime=True, tap="playPause"),
+        _w("player", source=source, control="like", width=56),
+        btn("", icon="speaker.slash.fill", media="mute", width=44, align="right"),
+        dict(volume(), width=150),
+    ]
+
+
+def builtin_presets():
+    """TouchFlex's own presets (also offered in the Presets gallery)."""
+    return {
+        "spotify-player": {
+            "id": "spotify", "name": "Spotify player", "matchBundleIds": ["com.spotify.client"], "matchUrlPatterns": [],
+            "description": "Now-playing card with artwork and progress, play/pause, next/previous, like, volume.",
+            "buttons": player_buttons("spotify", "#1db954"),
+        },
+        "music-player": {
+            "id": "apple-music", "name": "Apple Music player", "matchBundleIds": ["com.apple.Music"], "matchUrlPatterns": [],
+            "description": "Now-playing card with album art, favourite (heart) that follows the track, transport, volume.",
+            "buttons": player_buttons("music", "#e0283f"),
+        },
+        "youtube-player": {
+            "id": "youtube-web", "name": "YouTube player (in a browser)",
+            "matchBundleIds": [], "matchUrlPatterns": ["youtube.com/watch", "youtube.com/live"],
+            "description": "Video card with thumbnail, channel, time and progress; play/pause, ±10 s, next, like. "
+                           "Needs the browser's 'Allow JavaScript from Apple Events'.",
+            "buttons": [esc(), btn("", "cmd+[", "chevron.left", width=44),
+                        _w("player", source="youtube", control="back10", width=50),
+                        _w("player", source="youtube", control="playPause", width=60, color="#cc0000"),
+                        _w("player", source="youtube", control="forward10", width=50),
+                        _w("player", source="youtube", control="next", width=50),
+                        _w("nowPlaying", source="youtube", width=330, tap="playPause"),
+                        _w("player", source="youtube", control="like", width=56),
+                        dict(volume(), width=150)],
+        },
+        "claude-usage": {
+            "id": "claude", "name": "Claude", "matchBundleIds": ["com.anthropic.claudefordesktop"], "matchUrlPatterns": [],
+            "description": "Claude plan usage: 5-hour and weekly limits with reset countdown (from Claude Code's status line).",
+            "buttons": [esc(), _w("claudeUsage", style="big", show="used", width=180),
+                        _w("claudeUsage", style="bars", show="used", width=160),
+                        btn("", "cmd+n", "square.and.pencil", width=50),
+                        btn("", "cmd+k", "magnifyingglass", width=50),
+                        dict(volume(), width=150)],
+        },
+    }
+
+
+def builtin_profile(preset_id):
+    pr = copy.deepcopy(builtin_presets()[preset_id])
+    pr.pop("description", None)
+    pr.setdefault("enabled", True)
+    pr.setdefault("fallback", False)
+    for i, b in enumerate(pr["buttons"]):
+        b["id"] = f"b{i + 1}"
+    return pr
+
+
 def default_store(include_mine=True):
     profiles = [
-        {
-            "id": "youtube-web", "name": "YouTube (in a browser)",
-            "matchBundleIds": [], "matchUrlPatterns": ["youtube.com/watch", "youtube.com/shorts", "youtube.com/live"],
-            "buttons": [
-                esc(),
-                btn("", "cmd+[", "chevron.left", width=44),
-                btn("", "shift+p", "backward.end.fill", width=44),
-                btn("", "j", "gobackward.10", width=50),
-                btn("", "k", "playpause.fill", width=56),
-                btn("", "l", "goforward.10", width=50),
-                btn("", "shift+n", "forward.end.fill", width=44),
-                btn("", "m", "speaker.slash.fill", width=44),
-                btn("", "f", "arrow.up.left.and.arrow.down.right", width=44),
-                volume(),
-            ],
-        },
+        builtin_profile("youtube-player"),
         {
             "id": "netflix-web", "name": "Netflix (in a browser)",
             "matchBundleIds": [], "matchUrlPatterns": ["netflix.com/watch"],
@@ -162,23 +221,12 @@ def default_store(include_mine=True):
                 volume(),
             ],
         },
-        {
-            "id": "spotify", "name": "Spotify",
-            "matchBundleIds": ["com.spotify.client"], "matchUrlPatterns": [],
-            "buttons": [
-                esc(),
-                btn("", icon="backward.fill", script='tell application id "com.spotify.client" to previous track', width=44),
-                btn("", icon="gobackward.10", script='tell application id "com.spotify.client" to set player position to (player position - 10)', width=50),
-                btn("", icon="playpause.fill", script='tell application id "com.spotify.client" to playpause', width=56),
-                btn("", icon="goforward.10", script='tell application id "com.spotify.client" to set player position to (player position + 10)', width=50),
-                btn("", icon="forward.fill", script='tell application id "com.spotify.client" to next track', width=44),
-                btn("", icon="speaker.slash.fill", media="mute", width=44),
-                volume(),
-            ],
-        },
+        builtin_profile("spotify-player"),
+        builtin_profile("music-player"),
+        builtin_profile("claude-usage"),
         {
             "id": "media-players", "name": "Other media players",
-            "matchBundleIds": ["com.colliderli.iina", "com.apple.Music", "com.apple.TV", "com.apple.QuickTimePlayerX"],
+            "matchBundleIds": ["com.colliderli.iina", "com.apple.TV", "com.apple.QuickTimePlayerX"],
             "matchUrlPatterns": [],
             "buttons": [esc()] + media_core() + [
                 btn("", icon="speaker.slash.fill", media="mute", width=44),

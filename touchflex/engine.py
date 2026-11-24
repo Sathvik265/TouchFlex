@@ -47,6 +47,8 @@ class Engine:
         self.watch = {"running": False, "frontmost": None, "url": None,
                       "automationDenied": [], "lastWrite": None, "tabs": {}, "screenCapture": None}
         self._fav_sources = {}
+        from .cards import CardManager
+        self.cards = CardManager()
         self._active_tab = {}   # bid -> (url, since)
         self._screen_checked = 0.0
 
@@ -97,6 +99,7 @@ class Engine:
                 if mt != cache["mtime"]:
                     st0 = store.load()
                     cache.update(mtime=mt, store=st0, tabw=compiler.tab_widgets(st0))
+                    cache["cards_ov"] = None
                 st = cache["store"]
                 tabw = cache["tabw"]
                 poll = st["settings"]["urlPollSeconds"]
@@ -143,12 +146,28 @@ class Engine:
                         self._apply_quietly()
                 else:
                     pending, pending_count = None, 0
+                self._cards_tick(st, bid, cache)
                 stop.wait(poll if bid in BROWSERS else max(poll, 1.0))
             except Exception as e:  # keep the agent alive
                 log.exception("watcher error: %s", e)
                 self.last_error = str(e)
                 stop.wait(3)
         self.watch["running"] = False
+
+    def _cards_tick(self, st, bid, cache):
+        """Keep now-playing / Claude usage card images current."""
+        try:
+            ov = dict(self.overrides)
+            if cache.get("cards_ov") != ov:
+                cache["cards"] = compiler.card_widgets(st, ov)
+                cache["cards_ov"] = ov
+            if not cache["cards"]:
+                return
+            active = compiler.resolve_profile(st, bid, overrides=ov) if bid else []
+            self.cards.tick(cache["cards"], active, bid)
+            self.watch["cards"] = {"/".join(map(str, k)): v for k, v in self.cards.status.items()}
+        except Exception as e:  # never break app switching because of cards
+            log.warning("card update failed: %s", e)
 
     def _tabs_update(self, bid, active, tab_list, cfg, url):
         """Refresh the per-slot favicon/preview files MTMR reads, and take a

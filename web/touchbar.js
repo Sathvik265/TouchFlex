@@ -156,6 +156,26 @@ function itemSpec(b, p) {
     return spec;
   }
   if (t === "tabIcons" || t === "tabPreviews") return tabSpec(b, p, spec, t);
+  if (t === "nowPlaying" || t === "claudeUsage") {
+    // the real card image: live when TouchFlex has drawn one, else a sample from the same renderer
+    const pr = b.params || {};
+    const big = t === "claudeUsage" && pr.style === "big";
+    const w = spec.width || (t === "nowPlaying" ? 300 : big ? 170 : 150);
+    spec.width = w; spec.kind = "card"; spec.bordered = false;
+    const q = new URLSearchParams({ kind: t, width: String(w), source: pr.source || "spotify",
+      style: `${pr.style || "bars"}-${pr.show || "used"}`, t: String(Math.floor(Date.now() / 5000)) });
+    spec.bgImage = `/api/card?${q}`; // drawn as the item's background: exact 30 pt card, no layout surprises
+    return spec;
+  }
+  if (t === "player") {
+    const pr = b.params || {};
+    const icon = { playPause: "play.fill", like: "heart", next: "forward.end.fill", previous: "backward.end.fill",
+      back10: "gobackward.10", forward10: "goforward.10" }[pr.control] || "play.fill";
+    const tint = pr.source === "spotify" && pr.control === "like" ? "#1ed760" : color || "#ffffff";
+    add(sfNode(pr.source === "spotify" && pr.control === "like" ? "heart.fill" : icon, size || 16, tint));
+    spec.width = spec.width || (pr.control === "playPause" ? 56 : 44);
+    return spec;
+  }
   if (t === "timeButton" || t === "time") {
     if (!raw) spec.bordered = b.bordered !== false;
     text(formatTime(raw ? raw.formatTemplate : b.params?.formatTemplate));
@@ -247,6 +267,7 @@ function itemNode(spec, selected) {
   node.style.height = pt(TB.H);
   node.style.fontSize = pt(15);
   if (spec.bg) { node.style.background = spec.bg; node.classList.add("bordered"); }
+  if (spec.bgImage) { node.style.backgroundImage = `url("${spec.bgImage}")`; node.style.backgroundSize = "100% 100%"; node.style.backgroundRepeat = "no-repeat"; }
   if (spec.kind === "tabs") {
     node.classList.remove("bordered");
     node.style.gap = pt(1);

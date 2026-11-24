@@ -63,8 +63,14 @@ WIDGETS = {
     "upnext": "next calendar events",
     "tabIcons": "browser tab icons (favicons, tap to switch)",
     "tabPreviews": "browser tab previews (thumbnails, tap to switch)",
+    "nowPlaying": "now playing card (artwork, title, progress)",
+    "player": "player button (play/pause, like, next, previous, ±10 s)",
+    "claudeUsage": "Claude usage (5-hour / 7-day limits)",
 }
 TAB_WIDGETS = ("tabIcons", "tabPreviews")
+CARD_WIDGETS = ("nowPlaying", "player", "claudeUsage")
+PLAYER_SOURCES = ("spotify", "music", "youtube")
+PLAYER_CONTROLS = ("playPause", "like", "next", "previous", "back10", "forward10")
 # Per-widget parameters, mirroring MTMR 0.28 ItemType decoding.
 # kind: num(lo, hi) | bool | str(maxlen) | enum(values) | regex
 WIDGET_PARAMS = {
@@ -83,12 +89,19 @@ WIDGET_PARAMS = {
                  "refreshInterval": ("num", 0.5, 10)},
     "tabPreviews": {"maxTabs": ("num", 1, 16), "showTitles": ("bool",), "titleChars": ("num", 4, 40),
                     "refreshInterval": ("num", 0.5, 10), "capture": ("bool",)},
+    "nowPlaying": {"source": ("enum", PLAYER_SOURCES), "showArtwork": ("bool",), "showTime": ("bool",),
+                   "tap": ("enum", ("playPause", "open", "none"))},
+    "player": {"source": ("enum", PLAYER_SOURCES), "control": ("enum", PLAYER_CONTROLS)},
+    "claudeUsage": {"style": ("enum", ("bars", "big")), "show": ("enum", ("used", "left"))},
 }
 WIDGET_PARAM_DEFAULTS = {
     "time": {"formatTemplate": "HH:mm"}, "network": {"units": "dynamic"},
     "weather": {"units": "metric", "icon_type": "text"}, "currency": {"from": "USD", "to": "EUR"},
     "tabIcons": {"maxTabs": 8, "showTitles": False, "titleChars": 12},
     "tabPreviews": {"maxTabs": 6, "showTitles": True, "titleChars": 14, "capture": False},
+    "nowPlaying": {"source": "spotify", "showArtwork": True, "showTime": True, "tap": "playPause"},
+    "player": {"source": "spotify", "control": "playPause"},
+    "claudeUsage": {"style": "bars", "show": "used"},
 }
 # Browsers whose active-tab URL can be read via AppleScript (verified in the
 # apps' scripting dictionaries: Chromium "active tab"/"URL", Safari

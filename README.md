@@ -151,6 +151,37 @@ After the first Apply, the source is `~/.touchflex/backup/original-items.json`, 
 - **All apps.** The sidebar's *All apps* tab lists every app Spotlight knows on this Mac (≈250 here, from any folder), with real icons and which profile each uses.
   - *Customize* creates a profile for that app, starting as a copy of your normal bar plus tab icons for browsers, or opens the existing one.
 
+## Player and Claude usage widgets
+
+There are four TouchFlex presets: **Spotify player**, **Apple Music player**, **YouTube player** and **Claude**. They're in the default profiles, and *Presets → TouchFlex presets → Add / replace* installs one into an existing setup; it takes its app over from whichever profile had it.
+
+| Widget | What it shows / does | Data |
+|---|---|---|
+| **Now playing** | Card with artwork, title, artist, elapsed/total time and a progress bar, tinted by the artwork; tap = play/pause (or open the app) | Spotify/Music AppleScript; YouTube via JavaScript in the active tab |
+| **Player button** | play/pause (icon follows the player), like/favourite (Music & YouTube show the real state), next, previous, ±10 s | Same, and AppleScript-driven, so no Accessibility needed |
+| **Claude usage** | 5-hour and weekly plan usage (*used* or *left*) with colour levels and reset countdown; *bars* or *big* style; tap opens Claude | Claude Code status line (see below) |
+
+How it works:
+- Cards are images TouchFlex redraws, about once a second while visible. MTMR re-reads them from `~/.touchflex/cards/` like the tab widgets, so nothing reloads.
+- **Spotify.**
+  - Artwork is downloaded from Spotify's image server (`i.scdn.co` only); Apple Music artwork is read locally.
+  - Spotify's AppleScript has no "liked" property, so its heart sends Spotify's own ⌥⇧B shortcut, which needs Accessibility.
+  - **Spotify is not installed on the dev Mac, so its scripts are unverified.** The Music, Brave, Chrome and Safari scripts compile against those apps' dictionaries.
+- **YouTube** needs the browser's *Allow JavaScript from Apple Events*:
+  - Brave/Chrome: View › Developer.
+  - Safari: Develop menu.
+
+  The thumbnail comes from `i.ytimg.com`.
+- **Claude usage.** In the Claude usage widget's settings, press *Connect Claude Code*. This adds a `statusLine` to `~/.claude/settings.json` (backed up first; it never replaces an existing status line). Claude Code then passes its documented `rate_limits` data to `touchflex/claude_statusline.py`, which keeps only the percentages and reset times.
+  - The limits are account-wide, shared by the Claude app and Claude Code. They update whenever Claude Code refreshes its status line, and the card dims when the data is more than 6 h old.
+  - TouchFlex does **not** read your Claude login token or call undocumented APIs.
+
+## Palette
+
+- **Categories:** Navigation, Tabs, Media, Volume, Shell, AppleScript, Players and Widgets.
+- **App palettes:** a *Buttons for* picker adds a palette per app with verified shortcuts: Brave/Chrome, Safari, Finder, VS Code, Terminal, iTerm2, Netflix, YouTube, Spotify, Apple Music, VLC and Claude. Claude's shortcuts were read from its app bundle.
+- **Auto-switching:** the picker follows the profile you're editing.
+
 ## Browser tab widgets (Safari-style)
 
 There are two separate widgets, usable in any profile bound to Brave, Chrome, Edge, Vivaldi, Chromium or Safari:
@@ -288,5 +319,5 @@ web/              UI (index.html, app.js, touchbar.js = faithful renderer + drag
 presets/          vendored Toxblh/MTMR-presets (public domain)
 scripts/          install.sh, uninstall.sh, run_tests.sh
 tools/            build-mtmr-validator.sh + mtmr-parse harness (MTMR's real parser), build_icon_library.py
-tests/            unit, writer (kqueue), API/security, watcher, presets, icon, tab-widget tests (98)
+tests/            unit, writer (kqueue), API/security, watcher, presets, icon, tab, card/palette tests (115)
 ```

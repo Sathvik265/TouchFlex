@@ -315,6 +315,7 @@ function renderEditor() {
   p.matchUrlPatterns.forEach((u, i) => uchips.append(el("span", { class: "chip" }, el("code", { text: u }),
     el("button", { "aria-label": `Remove ${u}`, text: "✕", onclick: () => { p.matchUrlPatterns.splice(i, 1); changed(); } }))));
   renderLook(p);
+  if (S.palProfile !== p.id) renderPalette();
   renderStrip(p);
   renderInspector(p);
 }
@@ -393,7 +394,7 @@ function renderIcons() {
 // ---- preset library ---------------------------------------------------------
 async function openPresets() {
   if (!S.presets) {
-    try { const r = await api("/api/presets"); S.presets = r.presets; $("preset-source").textContent = r.source; }
+    try { const r = await api("/api/presets"); S.presets = r.presets; S.builtin = r.builtin || []; $("preset-source").textContent = r.source; }
     catch (e) { toast(e.message, true); return; }
   }
   renderPresets(); $("dlg-presets").showModal();
@@ -401,6 +402,18 @@ async function openPresets() {
 function renderPresets() {
   const q = $("preset-search").value.trim().toLowerCase();
   const grid = $("preset-grid"); grid.replaceChildren();
+  const bl = (S.builtin || []).filter((b) => !q || (b.name + " " + b.description).toLowerCase().includes(q));
+  if (bl.length) {
+    grid.append(el("h4", { class: "full-row", text: "TouchFlex presets" }));
+    for (const b of bl) {
+      const prev = el("div", { class: "shot-live" });
+      grid.append(el("div", { class: "preset builtin" },
+        el("h4", { text: b.name }), el("div", { class: "meta", text: b.description }),
+        el("div", { class: "flags" }, ...b.binds.map((x) => el("span", { class: "flag", text: appName(x) || x }))),
+        el("div", { class: "row" }, el("button", { class: "small primary", text: "Add / replace for this app", onclick: () => installBuiltin(b) }))));
+    }
+    grid.append(el("h4", { class: "full-row", text: "Community presets (MTMR-presets)" }));
+  }
   const list = S.presets.filter((p) => !q || [p.name, p.author, ...(p.types || [])].join(" ").toLowerCase().includes(q));
   for (const p of list) {
     const flags = [];
@@ -422,6 +435,13 @@ function renderPresets() {
         el("button", { class: "small ghost", text: "Use for all other apps", onclick: () => importPreset(p, "fallback") }))));
   }
   if (!list.length) grid.append(el("p", { class: "muted", text: "No presets match." }));
+}
+async function installBuiltin(b) {
+  try {
+    const r = await api("/api/presets/builtin", { method: "POST", body: { id: b.id } });
+    S.store = r.store; S.sel = r.profileId; S.btn = null; $("dlg-presets").close(); render(); renderPalette();
+    showWarnings(r.notes, `${b.name} added. Press Apply now to put it on the Touch Bar.`);
+  } catch (e) { toast(e.message, true); }
 }
 async function importPreset(p, mode) {
   if (p.shell && !(await confirmDialog(`Import ${p.name}?`, `This preset runs ${p.shell} shell command(s) written by a third party. ` +
@@ -527,19 +547,46 @@ function describe(b) {
 }
 
 // ---- palette ----------------------------------------------------------------
+function appPaletteFor(p) {
+  if (!S.palette?.apps || !p) return null;
+  for (const [name, a] of Object.entries(S.palette.apps)) if (a.bundleIds.some((b) => p.matchBundleIds.includes(b))) return name;
+  if (p.matchUrlPatterns.some((u) => u.includes("netflix"))) return "Netflix (web)";
+  if (p.matchUrlPatterns.some((u) => u.includes("youtube"))) return "YouTube (web)";
+  return null;
+}
 function renderPalette() {
-  const tabs = $("palette-tabs"); tabs.replaceChildren();
-  for (const name of Object.keys(PALETTE)) {
-    tabs.append(el("button", { role: "tab", "aria-selected": String(S.palTab === name), text: name,
-      onclick: () => { S.palTab = name; renderPalette(); } }));
+  const p = profile() || { buttons: [], matchBundleIds: [], matchUrlPatterns: [], fallback: false };
+  const sel = $("palette-app");
+  if (S.palette?.apps && sel.options.length !== Object.keys(S.palette.apps).length + 1) {
+    sel.replaceChildren(el("option", { value: "", text: "All apps (general)" }),
+      ...Object.keys(S.palette.apps).map((n) => el("option", { value: n, text: n })));
+    sel.onchange = () => { S.palApp = sel.value; S.palAppManual = true; S.palTab = sel.value ? "__app" : "Navigation"; renderPalette(); };
   }
+  // follow the profile being edited unless the user picked an app by hand
+  if (!S.palAppManual || S.palProfile !== p.id) {
+    S.palProfile = p.id; S.palAppManual = false;
+    const auto = appPaletteFor(p);
+    if (auto !== (S.palApp || null)) { S.palApp = auto || ""; S.palTab = auto ? "__app" : (S.palTab === "__app" ? "Navigation" : S.palTab); }
+  }
+  sel.value = S.palApp || "";
+  $("palette-app-hint").textContent = S.palApp ? "verified shortcuts for this app" : "";
+  const cats = { ...(S.palette?.categories || PALETTE) };
+  cats.Widgets = PALETTE.Widgets || [];
+  const tabs = $("palette-tabs"); tabs.replaceChildren();
+  const names = (S.palApp ? ["__app"] : []).concat(Object.keys(cats));
+  if (!names.includes(S.palTab)) S.palTab = names[0];
+  for (const name of names) {
+    tabs.append(el("button", { role: "tab", "aria-selected": String(S.palTab === name), text: name === "__app" ? S.palApp : name,
+      class: name === "__app" ? "app-tab" : "", onclick: () => { S.palTab = name; renderPalette(); } }));
+  }
+  const items = S.palTab === "__app" ? S.palette.apps[S.palApp].items : cats[S.palTab];
   const pal = $("palette"); pal.replaceChildren();
-  const p = profile() || { buttons: [], matchBundleIds: [], fallback: false };
   const saved = TB.scale; TB.scale = 0.8;
-  for (const [label, item] of PALETTE[S.palTab]) {
+  for (const [label, item] of items) {
     const spec = itemSpec({ ...clone(item), label: item.label ?? "" }, p);
     const face = itemNode(spec, false); face.querySelector(".rs")?.remove(); face.removeAttribute("tabindex");
-    const detail = item.action?.combo || item.action?.key || item.widget || item.type;
+    const detail = item.action?.combo || item.action?.key || (item.widget === "player" ? `${item.params.source} · ${item.params.control}` :
+      item.widget ? `${item.widget}${item.params?.source ? " · " + item.params.source : ""}` : item.action?.kind || item.type);
     const node = el("div", { class: "pal", tabindex: "0", role: "button", title: "Drag onto the Touch Bar, or click to add at the end",
       onclick: () => { if (!TB.justDragged && profile()) addButton(profile(), item); },
       onkeydown: (e) => { if (e.key === "Enter") profile() && addButton(profile(), item); } },
@@ -664,10 +711,32 @@ function iconControls(b, p, upd) {
     kind === "png" ? el("input", { type: "file", accept: "image/png", "aria-label": "PNG file", onchange: (e) => readPng(e.target.files[0], (v) => upd({ icon: { kind: "png", value: v } })) }) : null)),
     ...(kind !== "none" && kind !== "emoji" ? sizeControls(b, p, upd, true) : [])];
 }
-const PARAM_LABELS = { maxTabs: "Max tabs", showTitles: "Show titles", titleChars: "Title length", refreshInterval: "Refresh (s)",
+const PARAM_LABELS = { source: "Player", control: "Button", showArtwork: "Artwork", showTime: "Time", tap: "On tap", style: "Style", show: "Show",
+  maxTabs: "Max tabs", showTitles: "Show titles", titleChars: "Title length", refreshInterval: "Refresh (s)",
   capture: "Live thumbnails", formatTemplate: "Format", timeZone: "Time zone", locale: "Locale", disableMarquee: "No scrolling title",
   flip: "Flip up/down", units: "Units", autoResize: "Auto width", filter: "App filter (regex)", api_key: "API key", icon_type: "Icons",
   from: "From", to: "To", full: "Full rate", workTime: "Work (s)", restTime: "Break (s)", maxToShow: "Events shown" };
+function claudeBox() {
+  const box = el("div", { class: "full claude-box" }, el("span", { class: "muted", text: "Checking Claude Code…" }));
+  api("/api/claude").then((st) => {
+    const u = st.usage;
+    const age = u?.updated ? Math.round((Date.now() / 1000 - u.updated) / 60) : null;
+    box.replaceChildren(
+      el("p", { class: "hint", text: "Usage comes from Claude Code's status line (5-hour and weekly plan limits, shared with the Claude app). " +
+        "It updates whenever Claude Code refreshes its status line." }),
+      el("div", { class: "row" },
+        el("span", { class: st.connected ? "pill ok" : "pill warn", text: st.connected ? "Claude Code connected" : st.otherStatusLine ? "Claude Code has its own status line" : "Not connected" }),
+        u ? el("span", { class: "pill", text: `last update ${age < 1 ? "just now" : age + " min ago"}` }) : null,
+        st.otherStatusLine ? null : el("button", { class: "small", text: st.connected ? "Disconnect" : "Connect Claude Code", onclick: async () => {
+          if (!st.connected && !(await confirmDialog("Connect Claude Code?", `TouchFlex will add a statusLine entry to ${st.settingsPath} (a backup is saved next to it). ` +
+              "It stores only the 5-hour/weekly percentages and reset times for the Touch Bar.", "Connect"))) return;
+          try { await api("/api/claude/connect", { method: "POST", body: { confirm: true, disconnect: st.connected } }); toast(st.connected ? "Disconnected" : "Connected: usage appears after Claude Code's next reply"); render(); }
+          catch (e) { toast(e.message, true); }
+        } })),
+      ...(st.otherStatusLine ? [el("p", { class: "warnline", text: "Add this to your existing status line script so TouchFlex receives the data: pipe the same JSON into touchflex/claude_statusline.py." })] : []));
+  }).catch(() => box.replaceChildren(el("span", { class: "muted", text: "Could not read Claude Code settings" })));
+  return box;
+}
 function widgetParamControls(b, upd) {
   const spec = S.palette?.widgetParams?.[b.widget]; if (!spec) return [];
   const params = { ...(b.params || {}) };
@@ -694,6 +763,14 @@ function widgetParamControls(b, upd) {
   }
   if (b.widget === "tabIcons" || b.widget === "tabPreviews") out.push(el("p", { class: "hint full", text:
     "Favicons come from the browser's own icon cache (Brave/Chrome/Edge/Vivaldi; Safari tabs get a letter tile). Tap a slot on the Touch Bar to switch to that tab. Needs the Automation permission for the browser." }));
+  if (b.widget === "claudeUsage") out.push(claudeBox());
+  if (b.widget === "nowPlaying" || b.widget === "player") {
+    const src = (b.params || {}).source;
+    out.push(el("p", { class: "hint full", text: src === "youtube"
+      ? "YouTube: turn on the browser's \u201cAllow JavaScript from Apple Events\u201d (Brave/Chrome: View \u203a Developer; Safari: Settings \u203a Advanced \u203a Show features for web developers, then Develop menu). The first tap asks to let MTMR control the browser."
+      : src === "spotify" ? "Uses Spotify's AppleScript; artwork comes from Spotify's image server. Spotify's AppleScript can't tell whether a song is liked, so the heart sends Spotify's own \u2325\u21e7B shortcut."
+      : "Uses Apple Music's AppleScript; artwork and the heart (favourite) come from Music itself." }));
+  }
   if (b.widget === "weather") out.push(el("p", { class: "hint full", text: "MTMR ships a shared OpenWeatherMap key; add your own api_key if it is rate-limited." }));
   if (["weather", "yandexWeather", "currency"].includes(b.widget)) out.push(el("p", { class: "warnline full", text: "This widget makes network requests from MTMR." }));
   return out;

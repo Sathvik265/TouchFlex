@@ -239,3 +239,14 @@ body.is-resizing, body.is-resizing * { cursor: ew-resize !important; user-select
 .drop-marker[data-zone="center"]::after { content: "centre · scrolls"; }
 .strip { overflow: visible; }
 .tbz.center { overflow: hidden; }
+.tbi.k-card { padding: 0; }
+.tbi.k-card .tbi-inner { width: 100%; }
+.tb-img.card { border-radius: 6px; }
+.pal-app-row { margin-bottom: 8px; gap: 8px; }
+.pal-app-row label { color: var(--muted); font-size: 12px; }
+.tabs button.app-tab { border-color: var(--accent); color: var(--accent); }
+.tabs button.app-tab[aria-selected="true"] { background: var(--accent); color: #fff; }
+.builtin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.builtin-grid .preset { border-color: var(--accent); }
+.claude-box { display: flex; flex-direction: column; gap: 6px; }
+.preset-grid .full-row { grid-column: 1 / -1; margin: 4px 0 0; }
