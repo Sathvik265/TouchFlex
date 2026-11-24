@@ -84,7 +84,8 @@ class Engine:
     # ---- URL watcher -----------------------------------------------------
     def watch_loop(self, stop: threading.Event):
         self.watch["running"] = True
-        cache = {"mtime": None, "store": None}
+        _unset = object()  # profiles.json may not exist yet (mtime None), so None can't mean "not loaded"
+        cache = {"mtime": _unset, "store": None}
         pending, pending_count = None, 0
         denied = set()
         while not stop.is_set():

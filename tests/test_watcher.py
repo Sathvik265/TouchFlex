@@ -66,6 +66,26 @@ class WatcherTest(SandboxTest):
         self.assertFalse(any(i.get("actions", [{}])[0] == {"trigger": "singleTap", "action": "keyPress", "keycode": 0x28} for i in writes[1]))
         self.assertEqual(eng.overrides, {})
 
+    def test_first_run_without_profiles_json(self):
+        """Regression: watcher crashed when ~/.touchflex/profiles.json did not exist yet."""
+        self.write_original()
+        eng = engine.Engine()
+        stop = threading.Event()
+        steps = iter([("com.apple.finder", None)] * 2)
+
+        def fake_front():
+            try:
+                return next(steps)[0]
+            except StopIteration:
+                stop.set()
+
+        errors = []
+        with mock.patch.object(macos, "frontmost_bundle_id", fake_front), \
+             mock.patch.object(stop, "wait", lambda t=None: stop.is_set()), \
+             mock.patch.object(engine.log, "exception", lambda *a, **k: errors.append(a)):
+            eng.watch_loop(stop)
+        self.assertEqual(errors, [])
+
     def test_flapping_url_does_not_write(self):
         yt = "https://www.youtube.com/watch?v=1"
         _, writes = self.run_loop([
