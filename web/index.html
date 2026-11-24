@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TouchFlex</title>
 <link rel="stylesheet" href="style.css">
+<script src="touchbar.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -31,12 +32,24 @@
 
 <main class="layout">
   <aside class="sidebar">
-    <div class="side-head">
-      <h2>Profiles</h2>
-      <button id="btn-add-profile" class="small">+ New</button>
+    <div class="tabs side-tabs" role="tablist">
+      <button role="tab" id="tab-profiles" aria-selected="true">Profiles</button>
+      <button role="tab" id="tab-apps" aria-selected="false">All apps</button>
     </div>
-    <ol id="profile-list" class="profile-list"></ol>
-    <p class="hint">Drag to reorder. Order matters only for URL profiles (first match wins).</p>
+    <div id="pane-profiles">
+      <div class="side-head">
+        <h2>Profiles</h2>
+        <button id="btn-add-profile" class="small">+ New</button>
+      </div>
+      <ol id="profile-list" class="profile-list"></ol>
+      <p class="hint">Drag to reorder. Order matters only for URL profiles (first match wins).</p>
+    </div>
+    <div id="pane-apps" hidden>
+      <input id="apps-search" placeholder="Search apps on this Mac…" autocomplete="off">
+      <label class="switch small-switch"><input type="checkbox" id="apps-hide-menubar" checked><span>Hide menu-bar-only apps</span></label>
+      <ol id="apps-list" class="apps-list"></ol>
+      <p class="hint" id="apps-count"></p>
+    </div>
   </aside>
 
   <section class="editor" id="editor">

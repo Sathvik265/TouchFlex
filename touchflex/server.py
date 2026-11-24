@@ -18,9 +18,11 @@ import os
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+import re
+import subprocess
+from urllib.parse import parse_qs, urlsplit
 
-from . import compiler, keys, macos, mtmr, presets, schema, store
+from . import compiler, icons, keys, macos, mtmr, presets, schema, store, tabs
 from .defaults import MY_PROFILE_ID, current_mtmr_profile, default_store
 from .engine import ENGINE, load_state
 from .schema import ValidationError
@@ -136,8 +138,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/palette":
                 return self._json(palette())
             if path == "/api/apps":
-                return self._json({"running": macos.running_apps(), "installed": macos.installed_apps(),
+                all_apps = macos.all_apps()
+                return self._json({"running": macos.running_apps(),
+                                   "installed": [{"name": a["name"], "bundleId": a["bundleId"], "menuBarOnly": a["menuBarOnly"]}
+                                                 for a in all_apps],
                                    "frontmost": macos.frontmost_bundle_id()})
+            if path == "/api/appicon":
+                return self._app_icon(parse_qs(urlsplit(self.path).query))
+            if path == "/api/render/sf":
+                return self._render_sf(parse_qs(urlsplit(self.path).query))
+            if path == "/api/tabslot":
+                return self._tab_slot(parse_qs(urlsplit(self.path).query))
+            if path == "/api/system":
+                return self._json({"battery": battery(), "tabs": ENGINE.watch.get("tabs", {}),
+                                   "screenCapture": ENGINE.watch.get("screenCapture")})
             if path == "/api/compiled":
                 return self._send(HTTPStatus.OK, ENGINE.compiled_bytes())
             if path == "/api/presets":
@@ -202,6 +216,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.BAD_REQUEST, "mode must be replace or merge")
                 st = store.save(incoming)
                 return self._json({"store": st, "widths": preview(st)})
+            if path == "/api/apps/customize":
+                return self._customize_app(body)
+            if path == "/api/screen-capture":
+                ok = macos.screen_capture_allowed(request=True)
+                ENGINE.watch["screenCapture"] = ok
+                return self._json({"allowed": ok})
             if path == "/api/presets/import":
                 return self._import_preset(body)
             if path == "/api/import-current-mtmr":
@@ -259,6 +279,94 @@ class Handler(BaseHTTPRequestHandler):
         st = store.save(cur)
         return self._json({"store": st, "widths": preview(st), "warnings": warnings, "profileId": prof["id"]})
 
+    def _png(self, path):
+        with open(path, "rb") as f:
+            return self._send(HTTPStatus.OK, f.read(), "image/png", extra={"Cache-Control": "max-age=600"})
+
+    def _app_icon(self, q):
+        bid = (q.get("bundle") or [""])[0]
+        try:
+            size = int((q.get("size") or ["32"])[0])
+        except ValueError:
+            size = 32
+        size = 64 if size > 32 else 32
+        app = next((a for a in macos.all_apps() if a["bundleId"] == bid), None)
+        if not app:
+            return self._error(HTTPStatus.NOT_FOUND, "unknown app")
+        out = icons.app_icon_path(bid, app["path"], size)
+        if not os.path.exists(out):
+            try:
+                icons.app_icons([(bid, app["path"])], size)
+            except icons.IconError as e:
+                return self._error(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+        if not os.path.exists(out):
+            return self._error(HTTPStatus.NOT_FOUND, "no icon")
+        return self._png(out)
+
+    def _render_sf(self, q):
+        """Exactly what the compiler will put on the Touch Bar for an SF Symbol."""
+        name = (q.get("name") or [""])[0]
+        color = (q.get("color") or ["#ffffff"])[0]
+        try:
+            size = float((q.get("size") or ["15"])[0])
+        except ValueError:
+            size = 15
+        if not schema.SF_RE.match(name) or not schema.COLOR_RE.match(color) or not (8 <= size <= 28):
+            return self._error(HTTPStatus.BAD_REQUEST, "bad symbol, size or colour")
+        size = int(size) if size == int(size) else size
+        try:
+            path = icons.sf_png_file(name, size, color.lower())
+        except icons.IconError as e:
+            return self._error(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+        if not path:
+            return self._error(HTTPStatus.NOT_FOUND, "no such SF Symbol")
+        return self._png(path)
+
+    def _tab_slot(self, q):
+        bid = (q.get("bundle") or [""])[0]
+        kind = (q.get("kind") or [""])[0]
+        n = (q.get("n") or [""])[0]
+        if bid not in schema.BROWSERS or kind not in ("icon", "preview") or not n.isdigit() or not 1 <= int(n) <= 16:
+            return self._error(HTTPStatus.BAD_REQUEST, "bad slot")
+        path = tabs.slot_path(bid, kind, int(n))
+        if not os.path.exists(path):
+            return self._error(HTTPStatus.NOT_FOUND, "no image yet")
+        return self._png(path)
+
+    def _customize_app(self, body):
+        """Open (or create) the profile for an app. New profiles start from a
+        copy of the current fallback (your normal bar), plus tab icons for browsers."""
+        bid = body.get("bundleId")
+        app = next((a for a in macos.all_apps() if a["bundleId"] == bid), None) if isinstance(bid, str) else None
+        if not app:
+            return self._error(HTTPStatus.NOT_FOUND, "unknown app")
+        cur = store.load()
+        for p in cur["profiles"]:
+            if bid in p["matchBundleIds"]:
+                if not p["enabled"]:
+                    p["enabled"] = True
+                    cur = store.save(cur)
+                return self._json({"store": cur, "widths": preview(cur), "profileId": p["id"], "created": False})
+        fb = next((p for p in cur["profiles"] if p["fallback"] and p["enabled"]), None)
+        buttons = [dict(b) for b in (fb["buttons"] if fb else [])] or [
+            {"id": "b1", "type": "widget", "widget": "escape", "label": "", "align": "left", "width": 64}]
+        if bid in schema.BROWSERS:
+            buttons.insert(1, {"type": "widget", "widget": "tabIcons", "label": "", "align": "center",
+                               "params": dict(schema.WIDGET_PARAM_DEFAULTS["tabIcons"])})
+        for i, b in enumerate(buttons):
+            b["id"] = f"b{i + 1}"
+        ids = {p["id"] for p in cur["profiles"]}
+        base = re.sub(r"[^a-z0-9]+", "-", app["name"].lower()).strip("-")[:50] or "app"
+        pid, n = base, 2
+        while pid in ids:
+            pid, n = f"{base}-{n}", n + 1
+        prof = {"id": pid, "name": app["name"][:60], "enabled": True, "fallback": False,
+                "matchBundleIds": [bid], "matchUrlPatterns": [], "buttons": buttons}
+        at = next((i for i, p in enumerate(cur["profiles"]) if p["fallback"]), len(cur["profiles"]))
+        cur["profiles"].insert(at, prof)
+        st = store.save(cur)
+        return self._json({"store": st, "widths": preview(st), "profileId": pid, "created": True})
+
     def _preset_file(self, rel):
         """Screenshots/icons from the vendored preset library (images only)."""
         from urllib.parse import unquote
@@ -294,7 +402,27 @@ def make_server(port=DEFAULT_PORT):
     return srv
 
 
+def battery():
+    try:
+        out = subprocess.run(["/usr/bin/pmset", "-g", "batt"], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = re.search(r"(\d+)%;\s*(\w+)", out)
+    return {"percent": int(m.group(1)), "state": m.group(2)} if m else None
+
+
+def prewarm_icons():
+    """Render every app's icon once in the background so the Apps list and
+    dock preview load instantly."""
+    try:
+        apps = macos.all_apps()
+        icons.app_icons([(a["bundleId"], a["path"]) for a in apps], 32)
+    except Exception as e:  # cosmetic only
+        log.info("app icon prewarm skipped: %s", e)
+
+
 def serve(port=DEFAULT_PORT, watch=True):
+    threading.Thread(target=prewarm_icons, daemon=True, name="icon-prewarm").start()
     srv = make_server(port)
     stop = threading.Event()
     t = None

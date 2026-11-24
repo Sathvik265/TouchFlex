@@ -61,7 +61,10 @@ WIDGETS = {
     "currency": "currency rate (network)",
     "pomodoro": "pomodoro timer",
     "upnext": "next calendar events",
+    "tabIcons": "browser tab icons (favicons, tap to switch)",
+    "tabPreviews": "browser tab previews (thumbnails, tap to switch)",
 }
+TAB_WIDGETS = ("tabIcons", "tabPreviews")
 # Per-widget parameters, mirroring MTMR 0.28 ItemType decoding.
 # kind: num(lo, hi) | bool | str(maxlen) | enum(values) | regex
 WIDGET_PARAMS = {
@@ -76,10 +79,16 @@ WIDGET_PARAMS = {
     "currency": {"refreshInterval": ("num", 60, 86400), "from": ("str", 8), "to": ("str", 8), "full": ("bool",)},
     "pomodoro": {"workTime": ("num", 60, 14400), "restTime": ("num", 60, 14400)},
     "upnext": {"from": ("num", -48, 48), "to": ("num", 0, 168), "maxToShow": ("num", 1, 10), "autoResize": ("bool",)},
+    "tabIcons": {"maxTabs": ("num", 1, 16), "showTitles": ("bool",), "titleChars": ("num", 4, 40),
+                 "refreshInterval": ("num", 0.5, 10)},
+    "tabPreviews": {"maxTabs": ("num", 1, 16), "showTitles": ("bool",), "titleChars": ("num", 4, 40),
+                    "refreshInterval": ("num", 0.5, 10), "capture": ("bool",)},
 }
 WIDGET_PARAM_DEFAULTS = {
     "time": {"formatTemplate": "HH:mm"}, "network": {"units": "dynamic"},
     "weather": {"units": "metric", "icon_type": "text"}, "currency": {"from": "USD", "to": "EUR"},
+    "tabIcons": {"maxTabs": 8, "showTitles": False, "titleChars": 12},
+    "tabPreviews": {"maxTabs": 6, "showTitles": True, "titleChars": 14, "capture": False},
 }
 # Browsers whose active-tab URL can be read via AppleScript (verified in the
 # apps' scripting dictionaries: Chromium "active tab"/"URL", Safari
@@ -336,7 +345,7 @@ def normalize_widget_params(widget, params, path, problems):
             continue
         kind = spec[k][0]
         if kind == "num" and _num_in(v, spec[k][1], spec[k][2]):
-            out[k] = int(v) if k == "maxToShow" else v
+            out[k] = int(v) if k in ("maxToShow", "maxTabs", "titleChars") else v
         elif kind == "bool" and isinstance(v, bool):
             out[k] = v
         elif kind == "str" and isinstance(v, str) and len(v) <= spec[k][1] and not CONTROL_CHARS_RE.search(v):

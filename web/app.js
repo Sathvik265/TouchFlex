@@ -127,9 +127,16 @@ function changed() {
   S.saveTimer = setTimeout(save, 400);
 }
 async function save() {
+  // Keep the objects the UI is editing: only adopt the server's normalised copy
+  // if it differs from what we sent AND nothing was edited while the request
+  // was in flight. (Replacing them unconditionally left open drags/resizes
+  // editing orphaned copies, so changes silently disappeared.)
+  const sent = JSON.stringify(S.store);
   try {
-    const r = await api("/api/profiles", { method: "PUT", body: S.store });
-    S.store = r.store; S.widths = r.widths; S.problems = [];
+    const r = await api("/api/profiles", { method: "PUT", body: JSON.parse(sent) });
+    const back = JSON.stringify(r.store);
+    if (back !== sent && JSON.stringify(S.store) === sent) { S.store = r.store; render(); }
+    S.widths = r.widths; S.problems = [];
     renderProblems();
   } catch (e) {
     S.problems = e.problems.length ? e.problems : [e.message];
@@ -151,7 +158,17 @@ async function loadApps() {
     if (seen.has(a.bundleId)) continue; seen.add(a.bundleId);
     dl.append(el("option", { value: a.bundleId, label: `${a.name}${S.apps.running.includes(a) ? " (running)" : ""}` }));
   }
-  render();
+  render(); renderPalette(); if (!$("pane-apps").hidden) renderApps();
+}
+async function pollSystem() {
+  try {
+    const sys = await api("/api/system");
+    const sig = JSON.stringify([sys.battery, Object.values(sys.tabs || {}).map((t) => [t.active, t.at, t.tabs.length])]);
+    TB.sys = sys;
+    if (sig !== S.sysSig && !document.body.classList.contains("is-dragging") && !document.body.classList.contains("is-resizing")) {
+      S.sysSig = sig; const p = profile(); if (p) renderStrip(p);
+    }
+  } catch { /* server gone */ }
 }
 
 // ---- header -----------------------------------------------------------------
@@ -190,25 +207,82 @@ function renderList() {
   const front = S.watch?.frontmost;
   S.store.profiles.forEach((p, idx) => {
     const live = front && isLive(p, front);
-    const li = el("li", { class: `${p.id === S.sel ? "active" : ""} ${p.enabled ? "" : "off"}`, draggable: "true",
-      onclick: () => { S.sel = p.id; S.btn = null; render(); } },
-      el("div", { class: "pname" }, el("span", { text: p.name }),
+    const icon = p.matchBundleIds.find((b) => !b.startsWith("re:") && appName(b));
+    const li = el("li", { class: `${p.id === S.sel ? "active" : ""} ${p.enabled ? "" : "off"}`,
+      onclick: () => { if (!TB.justDragged) { S.sel = p.id; S.btn = null; render(); } } },
+      el("div", { class: "pname" },
+        icon ? el("img", { class: "app-ico", alt: "", draggable: "false", loading: "lazy", src: `/api/appicon?bundle=${encodeURIComponent(icon)}` }) : null,
+        el("span", { text: p.name }),
         p.fallback ? el("span", { class: "badge", text: "fallback" }) : null,
         p.matchUrlPatterns.length ? el("span", { class: "badge url", text: "URL" }) : null,
         live ? el("span", { class: "badge live", text: "active" }) : null),
       el("div", { class: "psub", text: profileSubtitle(p) }));
-    li.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-profile", String(idx)); });
-    li.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/x-profile")) { e.preventDefault(); li.classList.add("drop-target"); } });
-    li.addEventListener("dragleave", () => li.classList.remove("drop-target"));
-    li.addEventListener("drop", (e) => {
-      li.classList.remove("drop-target");
-      const from = Number(e.dataTransfer.getData("text/x-profile"));
-      if (Number.isNaN(from) || from === idx) return;
-      const [m] = S.store.profiles.splice(from, 1); S.store.profiles.splice(idx, 0, m); changed();
-    });
+    li.addEventListener("pointerdown", (e) => listDrag(e, ol, idx, (to) => {
+      const [m] = S.store.profiles.splice(idx, 1); S.store.profiles.splice(to, 0, m); changed();
+    }));
     ol.append(li);
   });
 }
+// vertical pointer reorder for the profile list
+function listDrag(e, ol, from, onDrop) {
+  if (e.button !== 0) return;
+  const sy = e.clientY; let active = false; let to = from;
+  const rows = [...ol.children];
+  const move = (ev) => {
+    if (!active && Math.abs(ev.clientY - sy) < 5) return;
+    active = true; rows[from].classList.add("dragging"); document.body.classList.add("is-dragging");
+    to = rows.length - 1;
+    for (let i = 0; i < rows.length; i++) { const r = rows[i].getBoundingClientRect(); if (ev.clientY < r.top + r.height / 2) { to = i; break; } }
+    rows.forEach((r, i) => r.classList.toggle("drop-target", i === to && to !== from));
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+    document.body.classList.remove("is-dragging");
+    rows.forEach((r) => r.classList.remove("drop-target", "dragging"));
+    if (active) { TB.justDragged = true; setTimeout(() => (TB.justDragged = false), 50); const dest = to > from ? to - 1 : to; if (dest !== from) onDrop(dest); }
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+}
+
+// ---- all apps -----------------------------------------------------------------
+function renderApps() {
+  if (!S.store) return;
+  const q = $("apps-search").value.trim().toLowerCase();
+  const hide = $("apps-hide-menubar").checked;
+  const owner = new Map();
+  for (const p of S.store.profiles) for (const b of p.matchBundleIds) if (!owner.has(b)) owner.set(b, p);
+  const fb = S.store.profiles.find((p) => p.fallback && p.enabled);
+  const running = new Set((S.apps.running || []).map((a) => a.bundleId));
+  const list = (S.apps.installed || []).filter((a) => (!hide || !a.menuBarOnly || owner.has(a.bundleId)) &&
+    (!q || a.name.toLowerCase().includes(q) || a.bundleId.toLowerCase().includes(q)));
+  const ol = $("apps-list"); ol.replaceChildren();
+  for (const a of list) {
+    const prof = owner.get(a.bundleId);
+    const urlProf = S.store.profiles.filter((p) => p.enabled && p.matchUrlPatterns.length && S.palette?.browsers?.[a.bundleId]);
+    ol.append(el("li", { class: prof ? "has-profile" : "" },
+      el("img", { class: "app-ico big", alt: "", loading: "lazy", draggable: "false", src: `/api/appicon?bundle=${encodeURIComponent(a.bundleId)}` }),
+      el("div", { class: "app-meta" },
+        el("div", { class: "app-name" }, el("span", { text: a.name }), running.has(a.bundleId) ? el("span", { class: "badge live", text: "running" }) : null),
+        el("div", { class: "psub", text: prof ? `profile: ${prof.name}${prof.enabled ? "" : " (disabled)"}` :
+          `uses ${fb ? fb.name : "MTMR's own bar"}` + (urlProf.length ? ` · ${urlProf.length} URL profiles` : "") })),
+      el("button", { class: `small ${prof ? "ghost" : ""}`, text: prof ? "Edit" : "Customize", onclick: () => customizeApp(a) })));
+  }
+  $("apps-count").textContent = `${list.length} of ${(S.apps.installed || []).length} apps on this Mac`;
+}
+async function customizeApp(a) {
+  try {
+    const r = await api("/api/apps/customize", { method: "POST", body: { bundleId: a.bundleId } });
+    S.store = r.store; S.sel = r.profileId; S.btn = null; showSidebar("profiles"); render();
+    toast(r.created ? `Created a profile for ${a.name} (starts as a copy of your normal bar). Press Apply now to use it.` : `Editing ${a.name}'s profile`);
+  } catch (e) { toast(e.message, true); }
+}
+function showSidebar(which) {
+  $("tab-profiles").setAttribute("aria-selected", String(which === "profiles"));
+  $("tab-apps").setAttribute("aria-selected", String(which === "apps"));
+  $("pane-profiles").hidden = which !== "profiles"; $("pane-apps").hidden = which !== "apps";
+  if (which === "apps") renderApps();
+}
+
 function isLive(p, front) {
   if (!p.enabled) return false;
   const ov = S.overrides || {};
@@ -394,112 +468,49 @@ function eff(b, p, key) {
   for (const src of [b, p, S.store?.settings]) { const v = src?.[key]; if (v !== null && v !== undefined && v !== "") return v; }
   return null;
 }
-function estimateWidth(b, p) {
-  const scale = eff({}, p, "widthScale") || 1;
-  let w = b.width;
-  if (b.type === "mtmr") w = typeof b.item.width === "number" ? b.item.width : null;
-  if (w) return Math.max(10, Math.round(w * scale));
-  if (b.type === "mtmr") return ({ volume: 180, brightness: 180, dock: 220, music: 160 })[b.item.type] || 54;
-  if (b.type === "volume" || b.type === "brightness") return 180;
-  if (b.type === "widget") return ({ escape: 64, time: 70, music: 160, network: 80, dock: 220, weather: 80, currency: 80, pomodoro: 80, upnext: 120 })[b.widget] || 50;
-  const t = b.type === "button" ? titleOf(b) : "…";
-  const icon = b.icon && b.icon.kind !== "emoji" ? (eff(b, p, "iconSize") || 15) + 8 : 0;
-  return Math.max(44, 16 + 8 * t.length + icon);
-}
-function titleOf(b) { return b.icon?.kind === "emoji" ? b.icon.value + (b.label ? " " + b.label : "") : (b.label || ""); }
-
-function iconNode(icon, size, color) {
-  if (!icon) return null;
-  const style = `--icon:${size || 15}px`;
-  if (icon.kind === "png" || icon.base64) {
-    const v = icon.value || icon.base64;
-    return el("img", { class: "icon", alt: "", style, src: `data:image/png;base64,${v}` });
-  }
-  const name = icon.kind === "sf" ? icon.value : icon.systemName;
-  if (name && S.sfSet.has(name)) {
-    if (color && color.toLowerCase() !== "#ffffff") {
-      const px = `calc(${size || 15}px * var(--scale))`;
-      return el("span", { class: "ico", title: name, style: `display:inline-block;width:${px};height:${px};background:${color};` +
-        `-webkit-mask:url(icons/sf/${name}.png) center/contain no-repeat;mask:url(icons/sf/${name}.png) center/contain no-repeat` });
-    }
-    return el("img", { class: "icon", alt: name, title: name, style, src: `icons/sf/${name}.png` });
-  }
-  if (name) return el("span", { class: "ico", title: name, style: `font-size:${size || 15}px`, text: GLYPH[name] || "◻︎" });
-  return null;
-}
-function rawFace(b, p) {
-  const it = b.item; const kids = [];
-  const size = b.iconSize || eff({}, p, "iconSize");
-  if (it.image) kids.push(iconNode(it.image.base64 ? { base64: it.image.base64 } : it.image.systemName ? { systemName: it.image.systemName } : null, size));
-  if (it.type === "dock" || WIDGET_TEXT[it.type] && !CUSTOM_BUTTON_TYPES.has(it.type)) {
-    kids.push(el("span", { text: WIDGET_TEXT[it.type] || it.type }));
-  } else if (it.type === "timeButton") kids.push(el("span", { text: "12:34" }));
-  else if (typeof it.title === "string" && it.title) kids.push(el("span", { text: it.title }));
-  else if (!it.image) kids.push(el("span", { text: FRIENDLY[it.type] || it.type }));
-  return kids.filter(Boolean);
-}
-function buttonFace(b, p) {
-  const kids = [];
-  const size = eff(b, p, "iconSize"); const color = eff(b, p, "iconColor");
-  if (b.type === "mtmr") return rawFace(b, p);
-  if (b.type === "widget") kids.push(el("span", { text: b.widget === "time" && b.params?.formatTemplate ? b.params.formatTemplate : WIDGET_TEXT[b.widget] || b.widget }));
-  else if (b.type === "volume" || b.type === "brightness") kids.push(b.icon ? iconNode(b.icon, size, color) : el("span", { class: "ico", text: b.type === "volume" ? "🔊" : "☀" }));
-  else if (b.type === "scriptTitle") kids.push(el("span", { text: b.lang === "shell" ? "$ live…" : "⌥ live…" }));
-  else {
-    if (b.icon && b.icon.kind !== "emoji") kids.push(iconNode(b.icon, size, color));
-    const t = titleOf(b); if (t) kids.push(el("span", { text: t }));
-  }
-  return kids.filter(Boolean);
-}
-
 function renderStrip(p) {
-  const strip = $("strip"); strip.replaceChildren();
-  const wrapW = strip.parentElement.clientWidth || 900;
-  const scale = Math.min(1.2, Math.max(0.55, (wrapW - 4) / 1085));
-  strip.style.setProperty("--scale", scale);
-  const zones = { left: el("div", { class: "zone left" }), center: el("div", { class: "zone center" }), right: el("div", { class: "zone right" }) };
-  let total = 0;
-  p.buttons.forEach((b, i) => {
-    const w = estimateWidth(b, p); total += w + 6;
-    const raw = b.type === "mtmr" ? b.item : null;
-    const kind = raw ? raw.type : b.type;
-    const slider = kind === "volume" || kind === "brightness";
-    const widget = b.type === "widget" || (raw && !CUSTOM_BUTTON_TYPES.has(kind) && !slider);
-    const bordered = raw ? raw.bordered !== false : b.bordered !== false;
-    const bg = raw ? (typeof raw.background === "string" ? (raw.background.startsWith("#") ? raw.background : "#" + raw.background) : null) : b.color;
-    const node = el("div", { class: `tb ${slider ? "slider" : ""} ${widget ? "widget" : ""} ` +
-        `${bordered ? "" : "borderless"} ${S.btn === i ? "selected" : ""}`, draggable: "true", tabindex: "0",
-      role: "button", "aria-label": describe(b), title: describe(b),
-      style: `width:${w * scale}px;${bg ? `background:${bg}` : ""}`,
-      onclick: () => { S.btn = i; render(); },
-      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { S.btn = i; render(); e.preventDefault(); }
-        if ((e.key === "Delete" || e.key === "Backspace") && e.target === node) { p.buttons.splice(i, 1); S.btn = null; changed(); } } },
-      buttonFace(b, p));
-    node.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-button", String(i)); node.classList.add("dragging"); });
-    node.addEventListener("dragend", () => node.classList.remove("dragging"));
-    node.addEventListener("dragover", (e) => { e.preventDefault(); node.classList.add("drop-before"); });
-    node.addEventListener("dragleave", () => node.classList.remove("drop-before"));
-    node.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); node.classList.remove("drop-before"); dropAt(p, e, i, b.align); });
-    zones[b.align || "center"].append(node);
+  const strip = $("strip");
+  renderBar(strip, p, {
+    selected: S.btn,
+    onSelect: (i) => { S.btn = i; render(); },
+    onMeasure: (w, scrolls) => {
+      $("strip-meta").textContent = `${p.buttons.length} items · ${w} / ${TB.W} pt` + (scrolls ? " · centre area scrolls on the Touch Bar" : "");
+    },
   });
-  strip.append(zones.left, zones.center, zones.right);
-  strip.ondragover = (e) => e.preventDefault();
-  strip.ondrop = (e) => { e.preventDefault(); dropAt(p, e, p.buttons.length, null); };
-  const over = total > 1085;
-  if (over) strip.append(el("span", { class: "overflow", text: "scrolls ›" }));
-  $("strip-meta").textContent = `${p.buttons.length} items · ~${Math.round(total)} / 1085 pt${over ? " (center area will scroll)" : ""}`;
+  strip.querySelectorAll(":scope > .tbz > .tbi").forEach((node) => {
+    const i = Number(node.dataset.index); const b = p.buttons[i];
+    const cur = () => { const pp = profile(); return [pp, pp.buttons[i]]; }; // never act on stale objects
+    node.setAttribute("aria-label", describe(b)); node.title = node.title || describe(b);
+    node.addEventListener("pointerdown", (e) => {
+      if (e.target.classList.contains("rs")) return;
+      Drag.start(e, { source: "strip", strip, onDrop: (target) => {
+        const [pp, btn] = cur();
+        S.btn = placeButton(pp, btn, i, target); changed();
+      } });
+    });
+    node.querySelector(".rs").addEventListener("pointerdown", (e) => {
+      const startWidth = currentWidth(b, p) ?? Math.round(node.getBoundingClientRect().width / TB.scale / (b.type === "widget" && b.widget.startsWith("tab") ? Math.max(1, node.children.length - 1) : 1));
+      Drag.resize(e, { startWidth,
+        onLive: (w) => { const [pp, bb] = cur(); setWidth(bb, w); renderBar(strip, pp, { selected: S.btn, onSelect: () => {} }); syncWidthControls(w); },
+        onDone: (w) => { const [, bb] = cur(); setWidth(bb, w); S.btn = i; changed(); },
+        onReset: () => { const [, bb] = cur(); setWidth(bb, null); changed(); } });
+    });
+    node.addEventListener("keydown", (e) => {
+      if (e.target !== node) return;
+      if (e.key === "Enter" || e.key === " ") { S.btn = i; render(); e.preventDefault(); }
+      else if ((e.key === "Delete" || e.key === "Backspace")) { cur()[0].buttons.splice(i, 1); S.btn = null; changed(); }
+      else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { S.btn = i; move(cur()[0], e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); }
+    });
+  });
+  if (S.btn !== null && S.btn !== undefined) strip.querySelector(`.tbi[data-index="${S.btn}"]`)?.focus({ preventScroll: true });
 }
-function dropAt(p, e, index, align) {
-  const fromStrip = e.dataTransfer.getData("text/x-button");
-  const fromPal = e.dataTransfer.getData("text/x-palette");
-  if (fromStrip !== "") {
-    const from = Number(fromStrip); const [m] = p.buttons.splice(from, 1);
-    const to = from < index ? index - 1 : index;
-    if (align && m.align !== align) m.align = align;
-    p.buttons.splice(to, 0, m); S.btn = to; changed();
-  } else if (fromPal) {
-    const b = JSON.parse(fromPal); addButton(p, b, index);
-  }
+function setWidth(b, w) {
+  if (b.type === "mtmr") { const n = { ...b.item }; if (w) n.width = w; else delete n.width; b.item = n; }
+  else b.width = w || null;
+}
+function syncWidthControls(w) {
+  const r = $("insp-width"); const o = $("insp-width-out");
+  if (r) r.value = w; if (o) o.textContent = `${w} pt`;
 }
 function addButton(p, b, index = p.buttons.length) {
   b = clone(b); b.id = uid("b", new Set(p.buttons.map((x) => x.id)));
@@ -523,17 +534,26 @@ function renderPalette() {
       onclick: () => { S.palTab = name; renderPalette(); } }));
   }
   const pal = $("palette"); pal.replaceChildren();
+  const p = profile() || { buttons: [], matchBundleIds: [], fallback: false };
+  const saved = TB.scale; TB.scale = 0.8;
   for (const [label, item] of PALETTE[S.palTab]) {
-    const ico = item.type === "widget" ? (WIDGET_TEXT[item.widget] || "▣") : item.type === "volume" ? "🔊" : item.type === "brightness" ? "☀"
-      : item.icon?.kind === "sf" ? GLYPH[item.icon.value] || "◻︎" : item.type === "scriptTitle" ? "⟳" : "⌨";
+    const spec = itemSpec({ ...clone(item), label: item.label ?? "" }, p);
+    const face = itemNode(spec, false); face.querySelector(".rs")?.remove(); face.removeAttribute("tabindex");
     const detail = item.action?.combo || item.action?.key || item.widget || item.type;
-    const node = el("div", { class: "pal", draggable: "true", tabindex: "0", role: "button", title: "Drag to the strip or click to append",
-      onclick: () => profile() && addButton(profile(), item),
+    const node = el("div", { class: "pal", tabindex: "0", role: "button", title: "Drag onto the Touch Bar, or click to add at the end",
+      onclick: () => { if (!TB.justDragged && profile()) addButton(profile(), item); },
       onkeydown: (e) => { if (e.key === "Enter") profile() && addButton(profile(), item); } },
-      el("span", { class: "ico", text: ico }), el("span", {}, label, el("small", { text: detail })));
-    node.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/x-palette", JSON.stringify(item)));
+      el("span", { class: "pal-face" }, face), el("span", { class: "pal-label" }, label, el("small", { text: detail })));
+    node.addEventListener("pointerdown", (e) => {
+      if (!profile()) return;
+      Drag.start(e, { source: "palette", strip: $("strip"), onDrop: (target) => {
+        const pr = profile(); const b = clone(item); b.id = uid("b", new Set(pr.buttons.map((x) => x.id))); b.label ??= "";
+        S.btn = placeButton(pr, b, -1, target); changed();
+      } });
+    });
     pal.append(node);
   }
+  TB.scale = saved;
 }
 
 // ---- inspector --------------------------------------------------------------
@@ -587,35 +607,67 @@ function keyName(e) {
   return CODE_KEYS[e.code] || null;
 }
 
+function miniPreview(b, p) {
+  const saved = TB.scale; TB.scale = 1;
+  const n = itemNode(itemSpec(b, p), false); n.querySelector(".rs")?.remove(); n.removeAttribute("tabindex");
+  TB.scale = saved;
+  return el("span", { class: "mini-bar" }, n);
+}
+// Live controls: preview updates while dragging a slider / picking a colour,
+// the profile is saved when the control is released.
+function livePreview() { const p = profile(); if (p) renderBar($("strip"), p, { selected: S.btn, onSelect: () => {} }); }
+function liveColor(value, apply, label) {
+  return el("input", { type: "color", value: (value || "#ffffff").slice(0, 7), "aria-label": label,
+    oninput: (e) => { apply(e.target.value); livePreview(); }, onchange: (e) => { apply(e.target.value); changed(); } });
+}
+function widthControl(b, p) {
+  const cur = currentWidth(b, p);
+  const node = $("strip").querySelector(`.tbi[data-index="${S.btn}"]`);
+  const measured = node ? Math.round(node.getBoundingClientRect().width / TB.scale) : 60;
+  const tabSlots = b.type === "widget" && (b.widget === "tabIcons" || b.widget === "tabPreviews");
+  const autoW = tabSlots ? (b.widget === "tabIcons" ? 40 : 110) : measured;
+  const out = el("output", { id: "insp-width-out", text: cur ? `${cur} pt` : `auto (~${autoW} pt)` });
+  const range = el("input", { id: "insp-width", type: "range", min: "10", max: tabSlots ? "240" : "600", step: "1",
+    value: cur ?? autoW, "aria-label": "Width in points",
+    oninput: (e) => { const w = Number(e.target.value); setWidth(b, w); out.textContent = `${w} pt`; livePreview(); },
+    onchange: () => changed() });
+  return field(tabSlots ? "Width per tab" : "Width", el("div", { class: "row width-row" }, range, out,
+    cur ? el("button", { class: "small ghost", text: "auto", onclick: () => { setWidth(b, null); changed(); } }) : null));
+}
 function sizeControls(b, p, upd, withColor) {
   const out = [];
   const inherited = eff({}, p, "iconSize");
   const range = el("input", { type: "range", min: "8", max: "28", step: "1", value: b.iconSize ?? inherited ?? 15, "aria-label": "Icon size",
-    oninput: (e) => { outp.textContent = `${e.target.value} pt`; }, onchange: (e) => upd({ iconSize: Number(e.target.value) }) });
+    oninput: (e) => { outp.textContent = `${e.target.value} pt`; b.iconSize = Number(e.target.value); livePreview(); },
+    onchange: (e) => upd({ iconSize: Number(e.target.value) }) });
   const outp = el("output", { text: b.iconSize ? `${b.iconSize} pt` : inherited ? `${inherited} pt (inherited)` : "MTMR default" });
   out.push(...field("Icon size", el("div", { class: "row" }, range, outp,
     b.iconSize ? el("button", { class: "small ghost", text: "inherit", onclick: () => upd({ iconSize: null }) }) : null)));
   if (withColor) {
     const ic = eff(b, p, "iconColor");
     out.push(...field("Icon colour", el("div", { class: "row" },
-      el("input", { type: "color", value: (ic || "#ffffff").slice(0, 7), "aria-label": "SF Symbol colour", onchange: (e) => upd({ iconColor: e.target.value }) }),
+      liveColor(ic, (v) => { b.iconColor = v; }, "Icon colour"),
       b.iconColor ? el("button", { class: "small ghost", text: "inherit", onclick: () => upd({ iconColor: null }) }) : el("span", { class: "muted", text: ic ? "inherited" : "white" }),
-      el("span", { class: "hint", text: "SF Symbols only" }))));
+      el("span", { class: "hint", text: "recolours the icon's shape" }))));
   }
   return out;
 }
 function iconControls(b, p, upd) {
   const kind = b.icon?.kind || "none";
   return [...field("Icon", el("div", { class: "row" },
-    el("span", { class: "tb", style: "--scale:1;height:30px;min-width:40px;cursor:default" }, ...buttonFace({ ...b, label: "" }, p)),
+    miniPreview({ ...b, label: "" }, p),
     el("button", { class: "small", text: "Choose…", onclick: () => openIcons((icon) => upd({ icon })) }),
     select(kind, [["none", "None"], ["sf", "SF Symbol"], ["emoji", "Emoji"], ["png", "PNG file"]],
       (k) => upd({ icon: k === "none" ? null : { kind: k, value: k === "sf" ? "star" : k === "emoji" ? "⭐️" : "" } })),
     kind === "sf" ? input(b.icon.value, (v) => upd({ icon: { kind: "sf", value: v.trim() } }), { placeholder: "play.fill", "aria-label": "SF Symbol name", list: "sf-names" }) : null,
     kind === "emoji" ? input(b.icon.value, (v) => upd({ icon: { kind: "emoji", value: v.trim() } }), { maxlength: "8", "aria-label": "Emoji" }) : null,
     kind === "png" ? el("input", { type: "file", accept: "image/png", "aria-label": "PNG file", onchange: (e) => readPng(e.target.files[0], (v) => upd({ icon: { kind: "png", value: v } })) }) : null)),
-    ...(kind !== "none" && kind !== "emoji" ? sizeControls(b, p, upd, kind === "sf") : [])];
+    ...(kind !== "none" && kind !== "emoji" ? sizeControls(b, p, upd, true) : [])];
 }
+const PARAM_LABELS = { maxTabs: "Max tabs", showTitles: "Show titles", titleChars: "Title length", refreshInterval: "Refresh (s)",
+  capture: "Live thumbnails", formatTemplate: "Format", timeZone: "Time zone", locale: "Locale", disableMarquee: "No scrolling title",
+  flip: "Flip up/down", units: "Units", autoResize: "Auto width", filter: "App filter (regex)", api_key: "API key", icon_type: "Icons",
+  from: "From", to: "To", full: "Full rate", workTime: "Work (s)", restTime: "Break (s)", maxToShow: "Events shown" };
 function widgetParamControls(b, upd) {
   const spec = S.palette?.widgetParams?.[b.widget]; if (!spec) return [];
   const params = { ...(b.params || {}) };
@@ -628,8 +680,20 @@ function widgetParamControls(b, upd) {
     else if (kind === "enum") ctl = select(v ?? "", [["", "default"], ...a.map((x) => [x, x])], (x) => set(k, x));
     else if (kind === "num") ctl = input(v ?? "", (x) => set(k, x === "" ? "" : Number(x)), { type: "number", min: String(a), max: String(bb), placeholder: "default" });
     else ctl = input(v ?? "", (x) => set(k, x.trim()), { placeholder: k === "formatTemplate" ? "HH:mm" : k === "filter" ? "regex on app names" : "default" });
-    out.push(...field(k, ctl));
+    out.push(...field(PARAM_LABELS[k] || k, ctl));
   }
+  if (b.widget === "tabPreviews") {
+    const st = TB.sys.screenCapture;
+    out.push(el("p", { class: "hint full", text: "Thumbnails are screenshots of the browser window, taken when a tab has been in front for ~1.5 s and cached per page. " +
+      "Turn on capture to use them; tabs you have not looked at yet show their icon. Needs the macOS Screen Recording permission." }),
+      el("div", { class: "full row" }, el("span", { class: st ? "pill ok" : "pill warn", text: st ? "Screen Recording allowed" : st === false ? "Screen Recording not allowed" : "Screen Recording: unknown" }),
+        st ? null : el("button", { class: "small", text: "Ask for permission", onclick: async () => {
+          try { const r = await api("/api/screen-capture", { method: "POST", body: {} }); TB.sys.screenCapture = r.allowed;
+            toast(r.allowed ? "Screen Recording allowed" : "Approve TouchFlex's process in System Settings → Privacy & Security → Screen Recording, then restart TouchFlex"); render(); }
+          catch (e) { toast(e.message, true); } } })));
+  }
+  if (b.widget === "tabIcons" || b.widget === "tabPreviews") out.push(el("p", { class: "hint full", text:
+    "Favicons come from the browser's own icon cache (Brave/Chrome/Edge/Vivaldi; Safari tabs get a letter tile). Tap a slot on the Touch Bar to switch to that tab. Needs the Automation permission for the browser." }));
   if (b.widget === "weather") out.push(el("p", { class: "hint full", text: "MTMR ships a shared OpenWeatherMap key; add your own api_key if it is rate-limited." }));
   if (["weather", "yandexWeather", "currency"].includes(b.widget)) out.push(el("p", { class: "warnline full", text: "This widget makes network requests from MTMR." }));
   return out;
@@ -640,11 +704,11 @@ function rawControls(b, p, upd) {
   const out = [el("p", { class: "hint full", text: "An MTMR item kept exactly as written (from a preset or your own items.json). Common settings below; edit the JSON for everything else." })];
   out.push(...field("Name", input(b.label, (v) => upd({ label: v }), { maxlength: "40" })));
   if ("title" in it || it.type === "staticButton") out.push(...field("Title", input(it.title ?? "", (v) => updItem({ title: v }))));
-  out.push(...field("Width (pt)", input(it.width ?? "", (v) => updItem({ width: v === "" ? null : Number(v) }), { type: "number", min: "10", max: "1000", placeholder: "auto" })));
+  out.push(...widthControl(b, p));
   out.push(...field("Position", select(it.align || "center", [["left", "Left (pinned)"], ["center", "Center (scrolls)"], ["right", "Right (pinned)"]], (v) => { updItem({ align: v }); b.align = v; })));
   if (CUSTOM_BUTTON_TYPES.has(it.type)) {
-    out.push(...field("Colour", el("div", { class: "row" },
-      el("input", { type: "color", value: (typeof it.background === "string" ? "#" + it.background.replace("#", "") : "#3a3a3c").slice(0, 7), onchange: (e) => updItem({ background: e.target.value }) }),
+    out.push(...field("Button colour", el("div", { class: "row" },
+      liveColor(typeof it.background === "string" ? "#" + it.background.replace("#", "") : "#48484a", (v) => { b.item = { ...b.item, background: v }; }, "Button colour"),
       it.background ? el("button", { class: "small ghost", text: "Default", onclick: () => updItem({ background: null }) }) : null,
       el("label", { class: "switch" }, el("input", { type: "checkbox", checked: it.bordered !== false, onchange: (e) => updItem({ bordered: e.target.checked }) }), el("span", { text: "Bordered" })))));
   }
@@ -652,7 +716,7 @@ function rawControls(b, p, upd) {
     el("button", { class: "small", text: it.image ? "Replace…" : "Add…", onclick: () => openIcons(async (icon) => {
       if (icon.kind === "sf") updItem({ image: { systemName: icon.value } }); else updItem({ image: { base64: icon.value } }); }) }),
     it.image ? el("button", { class: "small ghost", text: "Remove", onclick: () => updItem({ image: null }) }) : null)));
-  if (it.image) out.push(...sizeControls(b, p, upd, !!it.image.systemName));
+  if (it.image) out.push(...sizeControls(b, p, upd, true));
   const ta = el("textarea", { class: "raw-json", spellcheck: "false" }); ta.value = JSON.stringify(it, null, 2);
   out.push(el("label", { class: "full", text: "MTMR item JSON (matchAppId is added by TouchFlex; one you set here is combined with the profile's app match)" }),
     el("div", { class: "full" }, ta, el("div", { class: "row" }, el("button", { class: "small", text: "Save JSON", onclick: () => {
@@ -678,8 +742,8 @@ function renderInspector(p) {
     if (b.type === "button" || b.type === "scriptTitle") {
       f.append(...field("Label", input(b.label, (v) => upd({ label: v }), { maxlength: "40" })));
       f.append(...iconControls(b, p, upd));
-      f.append(...field("Colour", el("div", { class: "row" },
-        el("input", { type: "color", value: (b.color || "#3a3a3c").slice(0, 7), "aria-label": "Background colour", onchange: (e) => upd({ color: e.target.value }) }),
+      f.append(...field("Button colour", el("div", { class: "row" },
+        liveColor(b.color || "#48484a", (v) => { b.color = v; }, "Button colour"),
         b.color ? el("button", { class: "small ghost", text: "Default", onclick: () => upd({ color: null }) }) : null,
         el("label", { class: "switch" }, el("input", { type: "checkbox", checked: b.bordered !== false, onchange: (e) => upd({ bordered: e.target.checked }) }), el("span", { text: "Bordered" })))));
     }
@@ -692,7 +756,7 @@ function renderInspector(p) {
       f.append(el("label", { class: "full", text: "Its output becomes the button title, refreshed every N seconds." }), el("div", { class: "full" }, ta));
       f.append(...field("Refresh (s)", input(b.refreshInterval, (v) => upd({ refreshInterval: Number(v) }), { type: "number", min: "0.5", step: "0.5" })));
     }
-    f.append(...field("Width (pt)", input(b.width ?? "", (v) => upd({ width: v === "" ? null : Number(v) }), { type: "number", min: "10", max: "1000", placeholder: "auto" })));
+    f.append(...widthControl(b, p));
     f.append(...field("Position", select(b.align || "center", [["left", "Left (pinned)"], ["center", "Center (scrolls)"], ["right", "Right (pinned)"]], (v) => upd({ align: v }))));
     if (b.type === "widget") f.append(...widgetParamControls(b, upd));
     if (b.type === "button" || b.type === "scriptTitle") {
@@ -726,7 +790,7 @@ function renderProblems() {
   ul.replaceChildren(...S.problems.slice(0, 12).map((t) => el("li", { text: t })));
 }
 
-function render() { if (!S.store) return; renderHeader(); renderList(); renderEditor(); }
+function render() { if (!S.store) return; renderHeader(); renderList(); renderEditor(); if (!$("pane-apps").hidden) renderApps(); }
 
 // ---- wiring -----------------------------------------------------------------
 function confirmDialog(title, text, okLabel = "Confirm") {
@@ -811,6 +875,10 @@ function wire() {
   };
   window.addEventListener("resize", () => { const p = profile(); if (p) renderStrip(p); });
   $("btn-presets").onclick = openPresets;
+  $("tab-profiles").onclick = () => showSidebar("profiles");
+  $("tab-apps").onclick = () => showSidebar("apps");
+  $("apps-search").addEventListener("input", renderApps);
+  $("apps-hide-menubar").addEventListener("change", renderApps);
   $("preset-search").addEventListener("input", renderPresets);
   $("icon-search").addEventListener("input", renderIcons);
   $("btn-settings").onclick = openSettings;
@@ -842,7 +910,7 @@ async function main() {
     } catch { /* icon library not built */ }
     renderPalette();
     await refresh();
-    loadApps();
+    loadApps(); pollSystem(); setInterval(pollSystem, 3000);
     setInterval(async () => { // live status (frontmost app, overrides) without clobbering edits
       try {
         const st = await api("/api/state");

@@ -24,7 +24,7 @@ import json
 import re
 
 from . import keys
-from .schema import normalize_store
+from .schema import BROWSERS, TAB_WIDGETS, normalize_store
 
 ITEM_SPACING_PT = 8  # rough gap between MTMR buttons (preview only)
 
@@ -169,7 +169,21 @@ def _image_for(ctx, b):
             ctx.warn(f"SF Symbol '{icon['value']}' could not be rendered at a custom size/colour; using MTMR's default")
         return {"systemName": icon["value"]}
     size = ctx.pick(b, "iconSize")
-    return {"base64": _sized_b64(ctx, icon["value"], size) if size else icon["value"]}
+    data = _sized_b64(ctx, icon["value"], size) if size else icon["value"]
+    return {"base64": _tinted_b64(ctx, data, b.get("iconColor"))}
+
+
+def _tinted_b64(ctx, b64, color):
+    """Only an explicit, button-level icon colour recolours images: themes and
+    profile colours apply to SF Symbols, so colourful logos stay intact."""
+    if not color:
+        return b64
+    from . import icons
+    try:
+        return icons.tint_image(b64, color)
+    except icons.IconError as e:
+        ctx.warn(f"icon not recoloured ({e})")
+        return b64
 
 
 def combine_match(profile_pattern, item_pattern):
@@ -185,14 +199,14 @@ def _raw_item(ctx, b, match):
         item["width"] = ctx.scale_width(item["width"])
     size = b.get("iconSize") or ctx.pick({}, "iconSize")
     img = item.get("image")
-    if size and isinstance(img, dict):
-        if "base64" in img:
-            item["image"] = {"base64": _sized_b64(ctx, img["base64"], size)}
-        elif "systemName" in img:
-            color = ctx.pick(b, "iconColor") or DEFAULT_ICON_COLOR
-            png = ctx.rendered.get((img["systemName"], size, color.lower()))
-            if png:
-                item["image"] = {"base64": png}
+    if isinstance(img, dict) and "base64" in img and (size or b.get("iconColor")):
+        data = _sized_b64(ctx, img["base64"], size) if size else img["base64"]
+        item["image"] = {"base64": _tinted_b64(ctx, data, b.get("iconColor"))}
+    elif isinstance(img, dict) and "systemName" in img and (size or b.get("iconColor")):
+        color = ctx.pick(b, "iconColor") or DEFAULT_ICON_COLOR
+        png = ctx.rendered.get((img["systemName"], size or DEFAULT_SF_PT, color.lower()))
+        if png:
+            item["image"] = {"base64": png}
     item["matchAppId"] = combine_match(match, item.get("matchAppId"))
     return item
 
@@ -252,8 +266,8 @@ def _render_jobs(store, patterns):
                     jobs.add(job)
             if b["type"] == "mtmr" and isinstance(b["item"].get("image"), dict) and "systemName" in b["item"]["image"]:
                 size = b.get("iconSize") or ctx.pick({}, "iconSize")
-                if size:
-                    jobs.add((b["item"]["image"]["systemName"], size,
+                if size or b.get("iconColor"):
+                    jobs.add((b["item"]["image"]["systemName"], size or DEFAULT_SF_PT,
                               (ctx.pick(b, "iconColor") or DEFAULT_ICON_COLOR).lower()))
     return jobs
 
@@ -279,8 +293,58 @@ def compile_items(store, overrides=None, warnings=None):
             continue
         ctx = Ctx(store.get("settings", {}), p, rendered, warnings)
         for b in p["buttons"]:
-            items.append(compile_button(b, pat, ctx))
+            if b["type"] == "widget" and b["widget"] in TAB_WIDGETS:
+                items.extend(_tab_items(ctx, b, p, pat, overrides or {}))
+            else:
+                items.append(compile_button(b, pat, ctx))
     return items
+
+
+TAB_DEFAULT_WIDTH = {"tabIcons": 40, "tabPreviews": 110}
+
+
+def tab_browsers(profile, overrides=None):
+    """Browsers a profile's tab widget serves: its own browser bundle ids,
+    browsers the URL watcher currently routes to it, or (fallback) all."""
+    if profile["fallback"]:
+        return list(BROWSERS)
+    out = [b for b in profile["matchBundleIds"] if b in BROWSERS]
+    out += [b for b, pid in (overrides or {}).items() if pid == profile["id"] and b not in out]
+    return out
+
+
+def _tab_items(ctx, b, p, pattern, overrides):
+    from . import tabs
+    browsers = tab_browsers(p, overrides)
+    if not browsers and not p["matchUrlPatterns"]:
+        ctx.warn(f"{b['widget']} in '{p['name']}' does nothing: the profile is not bound to a supported browser")
+        return []
+    width = ctx.scale_width(b.get("width") or TAB_DEFAULT_WIDTH[b["widget"]])
+    out = []
+    for bid in browsers:
+        match = combine_match(pattern, "^" + _escape(bid) + "$")
+        for it in tabs.slot_items(bid, b["widget"], b.get("params") or {}, width, b.get("color"), b["align"]):
+            it["matchAppId"] = match
+            out.append(it)
+    return out
+
+
+def tab_widgets(store):
+    """{browser bundle id: {"kinds": {...}, "max": n, "capture": bool}} for the URL/tab watcher."""
+    out = {}
+    for p in store["profiles"]:
+        if not p["enabled"]:
+            continue
+        for b in p["buttons"]:
+            if b["type"] == "widget" and b["widget"] in TAB_WIDGETS:
+                params = b.get("params") or {}
+                browsers = tab_browsers(p) or (list(BROWSERS) if p["matchUrlPatterns"] else [])
+                for bid in browsers:
+                    w = out.setdefault(bid, {"kinds": set(), "max": 0, "capture": False})
+                    w["kinds"].add("icon" if b["widget"] == "tabIcons" else "preview")
+                    w["max"] = max(w["max"], int(params.get("maxTabs", 8)))
+                    w["capture"] = w["capture"] or bool(params.get("capture"))
+    return out
 
 
 def compile_store(raw_store, overrides=None):

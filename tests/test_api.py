@@ -176,6 +176,52 @@ class ApiTest(SandboxTest):
         mine = [p for p in body["store"]["profiles"] if p["id"] == "my-mtmr"]
         self.assertEqual(len(mine), 1)
 
+    @unittest.skipUnless(sys.platform == "darwin", "AppKit renderer")
+    def test_render_sf_endpoint(self):
+        st, body, r = self.req("GET", "/api/render/sf?name=play.fill&size=20&color=%23ff8800")
+        self.assertEqual(st, 200)
+        self.assertEqual(r.getheader("Content-Type"), "image/png")
+        self.assertEqual(body[:8], b"\x89PNG\r\n\x1a\n")
+        for bad in ("name=Bad Name", "name=play.fill&size=99", "name=play.fill&color=red", "name=../../x"):
+            st, _, _ = self.req("GET", "/api/render/sf?" + bad.replace(" ", "%20"))
+            self.assertEqual(st, 400, bad)
+        st, _, _ = self.req("GET", "/api/render/sf?name=no.such.symbol.zz")
+        self.assertEqual(st, 404)
+
+    @unittest.skipUnless(sys.platform == "darwin", "needs Spotlight / apps")
+    def test_apps_icons_and_customize(self):
+        st, body, _ = self.req("GET", "/api/apps")
+        self.assertEqual(st, 200)
+        self.assertGreater(len(body["installed"]), 20)
+        self.assertNotIn("path", body["installed"][0])  # paths stay server-side
+        app = next(a for a in body["installed"] if a["bundleId"] == "com.apple.finder" or a["name"] == "Calculator")
+        st, data, _ = self.req("GET", "/api/appicon?bundle=" + app["bundleId"])
+        self.assertEqual((st, data[:4]), (200, b"\x89PNG"))
+        st, _, _ = self.req("GET", "/api/appicon?bundle=../../etc")
+        self.assertEqual(st, 404)
+        calc = next((a for a in body["installed"] if a["bundleId"] == "com.apple.calculator"), None)
+        if calc:
+            st, res, _ = self.req("POST", "/api/apps/customize", body={"bundleId": "com.apple.calculator"})
+            self.assertEqual(st, 200, res)
+            self.assertTrue(res["created"])
+            prof = next(p for p in res["store"]["profiles"] if p["id"] == res["profileId"])
+            self.assertEqual(prof["matchBundleIds"], ["com.apple.calculator"])
+            st, res2, _ = self.req("POST", "/api/apps/customize", body={"bundleId": "com.apple.calculator"})
+            self.assertEqual((res2["created"], res2["profileId"]), (False, res["profileId"]))
+        st, _, _ = self.req("POST", "/api/apps/customize", body={"bundleId": "not.an.app"})
+        self.assertEqual(st, 404)
+
+    def test_tabslot_and_system(self):
+        for bad in ("bundle=com.evil&kind=icon&n=1", "bundle=com.brave.Browser&kind=x&n=1",
+                    "bundle=com.brave.Browser&kind=icon&n=99", "bundle=com.brave.Browser&kind=icon&n=../1"):
+            st, _, _ = self.req("GET", "/api/tabslot?" + bad)
+            self.assertEqual(st, 400, bad)
+        st, _, _ = self.req("GET", "/api/tabslot?bundle=com.brave.Browser&kind=icon&n=1")
+        self.assertEqual(st, 404)
+        st, body, _ = self.req("GET", "/api/system")
+        self.assertEqual(st, 200)
+        self.assertIn("tabs", body)
+
     def test_compiled_and_palette(self):
         st, body, _ = self.req("GET", "/api/compiled")
         self.assertEqual(st, 200)

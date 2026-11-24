@@ -84,7 +84,9 @@ Uninstall: `scripts/uninstall.sh`. It asks before restoring the original `items.
 | **Accessibility** for *MTMR* (System Settings → Privacy & Security → Accessibility) | MTMR asks at launch (`AXIsProcessTrustedWithOptions`). Required for `keyCombo`/`keyPress`, i.e. nearly every button. | Yes |
 | **Automation**: "*MTMR* wants access to control *Brave Browser / Google Chrome / Safari*" | The first tap of a **URL** (copy URL) button | Yes, if you want that button |
 | **Automation**: "*MTMR* wants access to control *VLC* / *Spotify*" | The first tap of a VLC/Spotify button (they use AppleScript) | Yes |
-| **Automation**: "*python3.x* (or *Python*) wants access to control *Brave Browser*…" | The URL watcher reading the active tab. ⚠️ Unverified: the exact process name macOS shows for a LaunchAgent-started Python. | Yes, for URL profiles. If you deny, the UI shows "Automation denied" and only URL switching stops. |
+| **Automation**: "*MTMR* wants access to control *Brave Browser*…" (again, for tab slots) | Tab icon/preview slots: each slot's AppleScript asks the browser for tab *N*'s title and switches tabs on tap | Yes, for tab widgets |
+| **Screen Recording** for the process running TouchFlex (Terminal, or Python for the LaunchAgent) | Only if you turn on *Live thumbnails* in a Tab previews widget (*Ask for permission* in the inspector) | Optional. Without it, previews show the tab's icon |
+| **Automation**: "*python3.x* (or *Python*) wants access to control *Brave Browser*…" | The URL watcher reading the active tab (and the tab list for tab widgets). ⚠️ Unverified: the exact process name macOS shows for a LaunchAgent-started Python. | Yes, for URL profiles. If you deny, the UI shows "Automation denied" and only URL switching stops. |
 
 TouchFlex never asks for Accessibility itself, and the watcher only *reads* the tab URL. Safari's "Allow JavaScript from Apple Events" is **not** needed. To reset a denied prompt: System Settings → Privacy & Security → Automation.
 
@@ -124,6 +126,46 @@ After the first Apply, the source is `~/.touchflex/backup/original-items.json`, 
 
   Anything else, such as groups and swipe gestures, works as a raw MTMR item with a JSON editor.
 - **Themes.** The profile's *Look* card applies a colour theme to every button: MTMR default, Borderless, Graphite, Ocean, Sunset, Forest, Rose, Neon, Mono light, Rainbow. A theme sets background colour, border and SF icon colour.
+
+## Editor: what you see is what the Touch Bar shows
+
+- **Faithful preview.** The strip is drawn to MTMR's real metrics, measured from its source:
+  - a 1085 × 30 pt black bar, 30 pt items with a rounded grey bezel, and 15 pt white system text;
+  - pinned left/right items 8 pt apart and centre items 1 pt apart;
+  - images at their true point size (PNG dpi is read, as MTMR does) and clipped like MTMR clips them;
+  - SF Symbols rendered by the same AppKit renderer the compiler uses (`/api/render/sf`);
+  - the dock with your real running apps and their icons, live clock and battery, and sliders with knobs;
+  - AppleScript buttons borderless (MTMR forces that).
+
+  The meter shows the used width and warns when the centre area will scroll.
+- **Drag and drop** uses pointer events, so it's reliable in Brave, Chrome and Safari.
+  - Drag items to reorder.
+  - Drag them between *left · pinned*, *centre · scrolls* and *right · pinned*; the drop marker is labelled.
+  - Drag palette items straight onto the bar.
+  - Drag an item's **right edge** to resize it; double-click the edge for auto width.
+  - Keyboard: Alt+←/→ moves the selected item, Delete removes it.
+- **Width slider** for every button, widget, slider, raw preset item and tab slot. The bar updates while you drag; the change is saved when you let go.
+- **Colours update live.**
+  - *Button colour* is the bezel.
+  - *Icon colour* recolours SF Symbols, and also PNG and preset images when set on that button. Themes and profile colours deliberately only touch SF Symbols, so colourful logos survive.
+- **All apps.** The sidebar's *All apps* tab lists every app Spotlight knows on this Mac (≈250 here, from any folder), with real icons and which profile each uses.
+  - *Customize* creates a profile for that app, starting as a copy of your normal bar plus tab icons for browsers, or opens the existing one.
+
+## Browser tab widgets (Safari-style)
+
+There are two separate widgets, usable in any profile bound to Brave, Chrome, Edge, Vivaldi, Chromium or Safari:
+
+| Widget | Shows | Tap |
+|---|---|---|
+| **Tab icons** | One slot per tab with the site's favicon (optional short title); the active tab has a ring | Switches to that tab |
+| **Tab previews** | Wider slots with a thumbnail of the page and its title | Switches to that tab |
+
+How it works without making the bar flicker:
+- Each slot is an MTMR `appleScriptTitledButton` whose image is a file, `~/.touchflex/tabs/<browser>/icon-N.png` or `preview-N.png`. MTMR re-reads that file on every refresh (1 s), and the TouchFlex agent rewrites only the files that changed. `items.json` is never rewritten for tab changes.
+- An empty title collapses a slot to width 0, so slots past your last tab disappear.
+- **Favicons** come from the browser's own local icon cache (Chromium `Favicons` database), with no network requests. Safari's cache is in a protected container, so Safari tabs get a coloured letter tile.
+- **Thumbnails** are a screenshot of the browser window, taken after a tab has been in front for ~1.5 s, scaled to the Touch Bar and cached per page for 2 minutes. They're opt-in (*Live thumbnails*) and need Screen Recording permission. Tabs you haven't looked at yet show their icon. There is no way to get thumbnails of background tabs: browsers don't expose them to other apps.
+- The agent (`python3 -m touchflex serve` or the LaunchAgent) must be running for icons and previews to update. Titles and tab switching work even without it.
 
 ## Sizes
 
@@ -207,7 +249,9 @@ Note on your brief: it suggested ⇧⌘] for next tab in Chrome/Brave. Google's 
 - **If `items.json` didn't exist when MTMR started,** MTMR isn't watching it; quit and reopen MTMR once.
 - **MTMR's own Customizer** (0.28) edits the same file. Saving there gets overwritten by TouchFlex's next apply. Use one or the other.
 - **The preview strip is approximate:** widths are estimated, and SF Symbols are drawn as similar Unicode glyphs because browsers can't render SF Symbols.
-- Firefox and Arc are not supported for URL profiles (no AppleScript tab URL). App-level profiles work for any app.
+- Firefox and Arc are not supported for URL profiles or tab widgets (no AppleScript tab access). App-level profiles work for any app.
+- **Tab widgets need TouchFlex running.** They also poll once per second while a browser is in front (one AppleScript call per slot from MTMR, plus one tab-list call from TouchFlex).
+- **Tab icons follow the front window only.** The ring and icons can lag the browser by ~1 s.
 - **Text size and text colour can't be changed.** MTMR has no font or title-colour setting (one preset's `fontSize` key is ignored by MTMR). Height is fixed at the Touch Bar's 30 pt.
 - **A resized or recoloured SF Symbol becomes a fixed-colour PNG.** It no longer follows the system's template tint. Leave size and colour unset to keep the native symbol.
 - **Preset scripts are third-party code.** Some presets call tools you may not have (e.g. `blueutil`, `/Users/Shared/MTMR/spotify.scpt`). The import warnings list them, and those buttons do nothing until the tool exists.
@@ -230,16 +274,19 @@ Note on your brief: it suggested ⇧⌘] for next tab in Chrome/Brave. Google's 
 12. With an app that has no profile in front (e.g. Mail), the bar should look exactly like your current MTMR setup.
 13. Set *Look → Icon size* to 22 on "My MTMR setup", then Apply. Its icons should grow, and Width 80% should tighten the layout. Reset both to inherit.
 14. Presets → import one (e.g. *minimalistic*), bind it to an app, enable it, Apply. It should appear for that app only.
-15. Log out and back in: `http://127.0.0.1:8765` should be up again, and the agent log at `~/.touchflex/logs/agent.log` should show no errors.
+15. In *All apps*, click *Customize* on an app you use, change something, Apply, then switch to that app.
+16. Add **Tab icons** to Brave, Apply, open a few tabs: favicons should appear within ~2 s and the ring should follow the active tab. Tapping a slot switches tabs, and closing tabs removes slots.
+17. Add **Tab previews**, turn on *Live thumbnails*, allow Screen Recording, and look at each tab for 2 s: thumbnails should appear.
+18. Log out and back in: `http://127.0.0.1:8765` should be up again, and the agent log at `~/.touchflex/logs/agent.log` should show no errors.
 
 ## Repo layout
 
 ```
 touchflex/        Python package: schema, compiler, mtmr (validate/write/backup), engine (URL watcher), server,
-                  presets (library import), icons + render_sf.js (icon sizing), lenient_json, macos helpers
-web/              UI (index.html, app.js, style.css) + icons/ library. No build step, no external requests
+                  presets (library import), icons + render.js (AppKit rendering), tabs (tab widgets), lenient_json, macos helpers
+web/              UI (index.html, app.js, touchbar.js = faithful renderer + drag engine, style.css) + icons/ library
 presets/          vendored Toxblh/MTMR-presets (public domain)
 scripts/          install.sh, uninstall.sh, run_tests.sh
 tools/            build-mtmr-validator.sh + mtmr-parse harness (MTMR's real parser), build_icon_library.py
-tests/            unit, writer (kqueue), API/security, watcher, presets and icon-size tests (81)
+tests/            unit, writer (kqueue), API/security, watcher, presets, icon, tab-widget tests (98)
 ```

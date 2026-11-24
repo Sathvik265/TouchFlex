@@ -45,7 +45,10 @@ class Engine:
         self.last_apply = None
         self.last_error = None
         self.watch = {"running": False, "frontmost": None, "url": None,
-                      "automationDenied": [], "lastWrite": None}
+                      "automationDenied": [], "lastWrite": None, "tabs": {}, "screenCapture": None}
+        self._fav_sources = {}
+        self._active_tab = {}   # bid -> (url, since)
+        self._screen_checked = 0.0
 
     # ---- apply -----------------------------------------------------------
     def compiled_bytes(self, st=None, overrides=None, warnings=None):
@@ -92,8 +95,10 @@ class Engine:
             try:
                 mt = store.mtime()
                 if mt != cache["mtime"]:
-                    cache.update(mtime=mt, store=store.load())
+                    st0 = store.load()
+                    cache.update(mtime=mt, store=st0, tabw=compiler.tab_widgets(st0))
                 st = cache["store"]
+                tabw = cache["tabw"]
                 poll = st["settings"]["urlPollSeconds"]
                 has_url_profiles = any(p["enabled"] and p["matchUrlPatterns"] for p in st["profiles"])
                 bid = macos.frontmost_bundle_id()
@@ -101,9 +106,17 @@ class Engine:
                 desired = dict(self.overrides)
                 if bid in BROWSERS:
                     url = None
-                    if has_url_profiles and bid not in denied:
+                    if (has_url_profiles or bid in tabw) and bid not in denied:
                         try:
-                            url = macos.browser_url(bid)
+                            if bid in tabw:
+                                res = macos.browser_tabs(bid)
+                                if res:
+                                    active, tab_list = res
+                                    if 0 < active <= len(tab_list):
+                                        url = tab_list[active - 1][0] or None
+                                    self._tabs_update(bid, active, tab_list, tabw[bid], url)
+                            else:
+                                url = macos.browser_url(bid)
                         except macos.AutomationDenied:
                             denied.add(bid)
                             self.watch["automationDenied"] = sorted(denied)
@@ -136,6 +149,38 @@ class Engine:
                 self.last_error = str(e)
                 stop.wait(3)
         self.watch["running"] = False
+
+    def _tabs_update(self, bid, active, tab_list, cfg, url):
+        """Refresh the per-slot favicon/preview files MTMR reads, and take a
+        preview screenshot once a tab has been active for ~1.5 s."""
+        from . import tabs
+        self.watch["tabs"][bid] = {"active": active, "at": time.time(),
+                                   "tabs": [{"url": u, "title": t, "host": tabs.host_of(u)} for u, t in tab_list[:16]]}
+        try:
+            tabs.update_slots(bid, active, tab_list, cfg["kinds"], cfg["max"], self._fav_sources)
+            if not (cfg["capture"] and url and "preview" in cfg["kinds"]):
+                return
+            now = time.time()
+            prev = self._active_tab.get(bid)
+            if not prev or prev[0] != url:
+                self._active_tab[bid] = (url, now)
+                return
+            cached = tabs.preview_cache(url)
+            fresh = os.path.exists(cached) and now - os.path.getmtime(cached) < 120
+            if fresh or now - prev[1] < 1.5:
+                return
+            if now - self._screen_checked > 60 or self.watch["screenCapture"] is None:
+                self.watch["screenCapture"] = macos.screen_capture_allowed()
+                self._screen_checked = now
+            if not self.watch["screenCapture"]:
+                return
+            shot = os.path.join(tabs.tabs_dir(bid), "capture.png")
+            if macos.capture_front_window(bid, shot):
+                tabs.store_preview(url, shot)
+                os.remove(shot)
+                tabs.update_slots(bid, active, tab_list, cfg["kinds"], cfg["max"], self._fav_sources)
+        except Exception as e:  # never break URL switching because of icons
+            log.warning("tab icons update failed: %s", e)
 
     def _apply_quietly(self):
         try:
