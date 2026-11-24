@@ -12,11 +12,14 @@
   <div class="brand"><span class="logo" aria-hidden="true"></span><h1>TouchFlex</h1></div>
   <div class="pills" id="pills"></div>
   <div class="actions">
+    <button id="btn-presets" class="ghost">Presets</button>
     <button id="btn-export" class="ghost">Export</button>
     <label class="ghost button" for="import-file">Import</label>
     <input type="file" id="import-file" accept="application/json,.json" hidden>
     <button id="btn-more" class="ghost" aria-haspopup="true" aria-expanded="false">More ▾</button>
     <div class="menu" id="menu-more" hidden>
+      <button id="btn-settings">Global sizes &amp; colours…</button>
+      <button id="btn-reimport-mine">Re-import my MTMR setup</button>
       <button id="btn-view-json">View compiled items.json</button>
       <button id="btn-reset">Reset to default profiles…</button>
       <button id="btn-restore" class="danger">Restore original MTMR config…</button>
@@ -65,6 +68,20 @@
         </div>
       </div>
 
+      <div class="card" id="look-card">
+        <div class="card-head"><h3>Look</h3><span class="muted">Empty = inherit global settings</span></div>
+        <div class="row look-row">
+          <label>Icon size <input type="range" id="p-iconsize" min="8" max="28" step="1"><output id="p-iconsize-out"></output>
+            <button class="small ghost" id="p-iconsize-clear">inherit</button></label>
+          <label>Width <input type="range" id="p-widthscale" min="0.5" max="2" step="0.05"><output id="p-widthscale-out"></output>
+            <button class="small ghost" id="p-widthscale-clear">inherit</button></label>
+          <label>Icon colour <input type="color" id="p-iconcolor"><button class="small ghost" id="p-iconcolor-clear">inherit</button></label>
+          <label>Theme <select id="p-theme"></select></label>
+          <button class="small" id="btn-apply-theme">Apply theme</button>
+        </div>
+        <p class="hint" id="source-note"></p>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <h3>Touch Bar</h3>
@@ -89,6 +106,32 @@
   </section>
 </main>
 
+<dialog id="dlg-presets" class="wide">
+  <div class="dlg-head"><h3>Preset library</h3>
+    <input id="preset-search" placeholder="Search presets, authors, widgets…" autocomplete="off">
+    <form method="dialog"><button class="ghost">Close</button></form></div>
+  <p class="hint">From <span id="preset-source"></span>, public domain. Presets import as a <b>disabled</b> profile so you can review their
+    shell/AppleScript actions first, then bind them to apps, or use one as the fallback for every other app.</p>
+  <div class="preset-grid" id="preset-grid"></div>
+</dialog>
+<dialog id="dlg-icons" class="wide">
+  <div class="dlg-head"><h3>Choose an icon</h3>
+    <input id="icon-search" placeholder="Search icons…" autocomplete="off">
+    <form method="dialog"><button class="ghost">Close</button></form></div>
+  <div class="tabs" id="icon-tabs"></div>
+  <div class="icon-grid" id="icon-grid"></div>
+</dialog>
+<dialog id="dlg-settings"><form method="dialog" id="settings-form">
+  <h3>Global sizes &amp; colours</h3>
+  <p class="hint">Defaults for every profile; profiles and single buttons can override them. MTMR itself has no icon-size setting
+    (it draws images at their own size, SF Symbols at 15 pt), so TouchFlex re-renders icons at the size you pick.</p>
+  <div class="form">
+    <label for="g-iconsize">Icon size (pt)</label><div class="row"><input type="range" id="g-iconsize" min="8" max="28" step="1"><output id="g-iconsize-out"></output><button type="button" class="small ghost" id="g-iconsize-clear">MTMR default</button></div>
+    <label for="g-widthscale">Width scale</label><div class="row"><input type="range" id="g-widthscale" min="0.5" max="2" step="0.05"><output id="g-widthscale-out"></output><button type="button" class="small ghost" id="g-widthscale-clear">100%</button></div>
+    <label for="g-iconcolor">SF icon colour</label><div class="row"><input type="color" id="g-iconcolor"><button type="button" class="small ghost" id="g-iconcolor-clear">white (template)</button></div>
+  </div>
+  <div class="row end"><button value="cancel" class="ghost">Close</button></div>
+</form></dialog>
 <dialog id="dlg-json"><form method="dialog"><h3>Compiled items.json</h3><pre id="json-out"></pre><button>Close</button></form></dialog>
 <dialog id="dlg-confirm"><form method="dialog"><h3 id="confirm-title"></h3><p id="confirm-text"></p>
   <div class="row end"><button value="cancel" class="ghost">Cancel</button><button value="ok" id="confirm-ok" class="danger">Confirm</button></div></form></dialog>

@@ -43,7 +43,12 @@ class ApiTest(SandboxTest):
     def test_state_creates_defaults(self):
         st, body, r = self.req("GET", "/api/state")
         self.assertEqual(st, 200)
-        self.assertEqual(len(body["store"]["profiles"]), 13)
+        profiles = {p["id"]: p for p in body["store"]["profiles"]}
+        self.assertEqual(len(profiles), 14)
+        # the sandbox's original items.json became the enabled fallback
+        self.assertTrue(profiles["my-mtmr"]["fallback"] and profiles["my-mtmr"]["enabled"])
+        self.assertEqual(profiles["my-mtmr"]["buttons"][0]["item"]["type"], "escape")
+        self.assertFalse(profiles["global"]["enabled"])
         self.assertTrue(os.path.exists(os.path.join(self.home, "profiles.json")))
         self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
         self.assertIsNone(r.getheader("Access-Control-Allow-Origin"))
@@ -131,6 +136,45 @@ class ApiTest(SandboxTest):
         self.assertEqual(st, 400)
         st, body, _ = self.req("POST", "/api/reset-defaults", body={"confirm": True})
         self.assertEqual(st, 200)
+
+    def test_presets_list_and_screenshot_serving(self):
+        st, body, _ = self.req("GET", "/api/presets")
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(len(body["presets"]), 78)
+        shot = next(p["screenshot"] for p in body["presets"] if p.get("screenshot"))
+        st, data, r = self.req("GET", "/presets/" + "/".join(__import__("urllib.parse").parse.quote(x) for x in shot.split("/")))
+        self.assertEqual(st, 200)
+        self.assertTrue(r.getheader("Content-Type").startswith("image/"))
+        for bad in ("/presets/../touchflex/server.py", "/presets/%2e%2e/README.md", "/presets/AS/items.json",
+                    "/presets/patcheco/scripts/fanAuto"):
+            st, _, _ = self.req("GET", bad)
+            self.assertEqual(st, 404, bad)
+
+    def test_import_preset_new_and_fallback(self):
+        st, body, _ = self.req("POST", "/api/presets/import", body={"id": "minimalistic", "mode": "new"})
+        self.assertEqual(st, 200, body)
+        p = next(x for x in body["store"]["profiles"] if x["id"] == body["profileId"])
+        self.assertFalse(p["enabled"])
+        self.assertTrue(all(b["type"] == "mtmr" for b in p["buttons"]))
+        # importing twice gives a new id
+        _, body2, _ = self.req("POST", "/api/presets/import", body={"id": "minimalistic", "mode": "new"})
+        self.assertNotEqual(body2["profileId"], body["profileId"])
+        st, body, _ = self.req("POST", "/api/presets/import", body={"id": "simplest", "mode": "fallback"})
+        self.assertEqual(st, 200, body)
+        enabled_fb = [x["id"] for x in body["store"]["profiles"] if x["fallback"] and x["enabled"]]
+        self.assertEqual(enabled_fb, [body["profileId"]])
+        st, _, _ = self.req("POST", "/api/presets/import", body={"id": "nope", "mode": "new"})
+        self.assertEqual(st, 404)
+        st, _, _ = self.req("POST", "/api/presets/import", body={"id": "simplest", "mode": "evil"})
+        self.assertEqual(st, 400)
+
+    def test_reimport_current_mtmr(self):
+        self.req("GET", "/api/state")  # creates defaults incl. my-mtmr
+        st, body, _ = self.req("POST", "/api/import-current-mtmr", body={"confirm": True})
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["profileId"], "my-mtmr")
+        mine = [p for p in body["store"]["profiles"] if p["id"] == "my-mtmr"]
+        self.assertEqual(len(mine), 1)
 
     def test_compiled_and_palette(self):
         st, body, _ = self.req("GET", "/api/compiled")

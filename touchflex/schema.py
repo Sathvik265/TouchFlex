@@ -32,7 +32,10 @@ URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]{0,30}:\S+$")
 HOST_PATTERN_RE = re.compile(r"^(?:\*\.)?[a-z0-9.\-]+(?::\d+)?(?:/[^\s]*)?$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
-BUTTON_TYPES = ("button", "volume", "brightness", "scriptTitle", "widget")
+BUTTON_TYPES = ("button", "volume", "brightness", "scriptTitle", "widget", "mtmr")
+MAX_RAW_ITEM = 600_000  # bytes of JSON for one raw MTMR item (embedded images)
+ICON_SIZE_RANGE = (8, 28)      # pt; the Touch Bar is 30 pt tall
+WIDTH_SCALE_RANGE = (0.5, 2.0)
 ALIGNS = ("left", "center", "right")
 ACTION_KINDS = ("none", "keyCombo", "media", "shell", "appleScript", "openUrl")
 # Built-in MTMR item types that need no extra parameters (MTMR 0.28,
@@ -51,6 +54,32 @@ WIDGETS = {
     "network": "network speed",
     "sleep": "sleep Mac",
     "displaySleep": "sleep display",
+    "delete": "forward delete key",
+    "dock": "app dock (running apps)",
+    "weather": "weather (OpenWeatherMap, network)",
+    "yandexWeather": "Yandex weather (network)",
+    "currency": "currency rate (network)",
+    "pomodoro": "pomodoro timer",
+    "upnext": "next calendar events",
+}
+# Per-widget parameters, mirroring MTMR 0.28 ItemType decoding.
+# kind: num(lo, hi) | bool | str(maxlen) | enum(values) | regex
+WIDGET_PARAMS = {
+    "time": {"formatTemplate": ("str", 40), "timeZone": ("str", 60), "locale": ("str", 20)},
+    "cpu": {"refreshInterval": ("num", 0.5, 3600)},
+    "music": {"refreshInterval": ("num", 0.5, 3600), "disableMarquee": ("bool",)},
+    "network": {"flip": ("bool",), "units": ("enum", ("dynamic", "B/s", "KB/s", "MB/s", "GB/s"))},
+    "dock": {"autoResize": ("bool",), "filter": ("regex",)},
+    "weather": {"refreshInterval": ("num", 60, 86400), "units": ("enum", ("metric", "imperial")),
+                "api_key": ("str", 64), "icon_type": ("enum", ("text", "images"))},
+    "yandexWeather": {"refreshInterval": ("num", 60, 86400)},
+    "currency": {"refreshInterval": ("num", 60, 86400), "from": ("str", 8), "to": ("str", 8), "full": ("bool",)},
+    "pomodoro": {"workTime": ("num", 60, 14400), "restTime": ("num", 60, 14400)},
+    "upnext": {"from": ("num", -48, 48), "to": ("num", 0, 168), "maxToShow": ("num", 1, 10), "autoResize": ("bool",)},
+}
+WIDGET_PARAM_DEFAULTS = {
+    "time": {"formatTemplate": "HH:mm"}, "network": {"units": "dynamic"},
+    "weather": {"units": "metric", "icon_type": "text"}, "currency": {"from": "USD", "to": "EUR"},
 }
 # Browsers whose active-tab URL can be read via AppleScript (verified in the
 # apps' scripting dictionaries: Chromium "active tab"/"URL", Safari
@@ -258,7 +287,90 @@ def normalize_button(b, path, problems):
             problems.append(f"{path}.widget: unknown widget {w!r}")
             w = "escape"
         out["widget"] = w
+        out["params"] = normalize_widget_params(w, b.get("params"), f"{path}.params", problems)
+    elif t == "mtmr":
+        out["item"] = normalize_raw_item(b.get("item"), f"{path}.item", problems)
+        note = b.get("note")
+        if isinstance(note, str) and note:
+            out["note"] = note[:200]
+
+    size = b.get("iconSize")
+    if size in (None, ""):
+        out["iconSize"] = None
+    elif _num_in(size, *ICON_SIZE_RANGE):
+        out["iconSize"] = size
+    else:
+        problems.append(f"{path}.iconSize: must be {ICON_SIZE_RANGE[0]}..{ICON_SIZE_RANGE[1]} pt")
+        out["iconSize"] = None
+    out["iconColor"] = _color(b.get("iconColor"), f"{path}.iconColor", problems)
     return out
+
+
+def _num_in(v, lo, hi):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def _color(v, path, problems):
+    if v in (None, ""):
+        return None
+    if isinstance(v, str) and COLOR_RE.match(v):
+        return v.lower()
+    problems.append(f"{path}: must be #RRGGBB or #AARRGGBB")
+    return None
+
+
+def normalize_widget_params(widget, params, path, problems):
+    spec = WIDGET_PARAMS.get(widget, {})
+    out = dict(WIDGET_PARAM_DEFAULTS.get(widget, {}))
+    if params in (None, {}):
+        return out
+    if not isinstance(params, dict):
+        problems.append(f"{path}: must be an object")
+        return out
+    for k, v in params.items():
+        if k not in spec:
+            problems.append(f"{path}.{k}: not a parameter of {widget}")
+            continue
+        if v in (None, ""):
+            out.pop(k, None)
+            continue
+        kind = spec[k][0]
+        if kind == "num" and _num_in(v, spec[k][1], spec[k][2]):
+            out[k] = int(v) if k == "maxToShow" else v
+        elif kind == "bool" and isinstance(v, bool):
+            out[k] = v
+        elif kind == "str" and isinstance(v, str) and len(v) <= spec[k][1] and not CONTROL_CHARS_RE.search(v):
+            out[k] = v
+        elif kind == "enum" and v in spec[k][1]:
+            out[k] = v
+        elif kind == "regex" and isinstance(v, str) and len(v) <= 300 and _python_regex_ok(v):
+            out[k] = v
+        else:
+            problems.append(f"{path}.{k}: invalid value {v!r}")
+    return out
+
+
+def normalize_raw_item(item, path, problems):
+    """A verbatim MTMR item (used for imported presets / your own items.json).
+    Validated against MTMR 0.28's decoder; TouchFlex adds matchAppId."""
+    from .mtmr import validate_items  # local import: mtmr does not import schema
+    import json as _json
+    if not isinstance(item, dict):
+        problems.append(f"{path}: must be an MTMR item object")
+        return {"type": "staticButton", "title": "?"}
+    try:
+        size = len(_json.dumps(item))
+    except (TypeError, ValueError):
+        problems.append(f"{path}: not JSON-serialisable")
+        return {"type": "staticButton", "title": "?"}
+    if size > MAX_RAW_ITEM:
+        problems.append(f"{path}: item larger than {MAX_RAW_ITEM // 1000} KB")
+    for p in validate_items([item]):
+        problems.append(f"{path}: {p.split(': ', 1)[-1]} ({p.split(':', 1)[0].replace('items[0]', 'item')})")
+    m = item.get("matchAppId")
+    if isinstance(m, str) and not _python_regex_ok(m):
+        problems.append(f"{path}.matchAppId: invalid regular expression")
+    return copy.deepcopy(item)
 
 
 def normalize_match_ids(ids, path, problems):
@@ -314,6 +426,30 @@ def normalize_url_patterns(pats, path, problems):
     return out
 
 
+def normalize_sizes(obj, path, problems):
+    """iconSize / widthScale / iconColor, shared by settings and profiles
+    (None = inherit / MTMR default)."""
+    out = {}
+    v = obj.get("iconSize")
+    if v in (None, ""):
+        out["iconSize"] = None
+    elif _num_in(v, *ICON_SIZE_RANGE):
+        out["iconSize"] = v
+    else:
+        problems.append(f"{path}.iconSize: must be {ICON_SIZE_RANGE[0]}..{ICON_SIZE_RANGE[1]} pt")
+        out["iconSize"] = None
+    v = obj.get("widthScale")
+    if v in (None, ""):
+        out["widthScale"] = None
+    elif _num_in(v, *WIDTH_SCALE_RANGE):
+        out["widthScale"] = v
+    else:
+        problems.append(f"{path}.widthScale: must be {WIDTH_SCALE_RANGE[0]}..{WIDTH_SCALE_RANGE[1]}")
+        out["widthScale"] = None
+    out["iconColor"] = _color(obj.get("iconColor"), f"{path}.iconColor", problems)
+    return out
+
+
 def normalize_profile(p, path, problems):
     if not isinstance(p, dict):
         problems.append(f"{path}: must be an object")
@@ -335,6 +471,10 @@ def normalize_profile(p, path, problems):
     out["fallback"] = fb if isinstance(fb, bool) else False
     out["matchBundleIds"] = normalize_match_ids(p.get("matchBundleIds"), f"{path}.matchBundleIds", problems)
     out["matchUrlPatterns"] = normalize_url_patterns(p.get("matchUrlPatterns"), f"{path}.matchUrlPatterns", problems)
+    out.update(normalize_sizes(p, path, problems))
+    src = p.get("source")
+    if isinstance(src, str) and src:
+        out["source"] = src[:200]
     buttons = p.get("buttons", [])
     if not isinstance(buttons, list):
         problems.append(f"{path}.buttons: must be a list")
@@ -394,7 +534,8 @@ def normalize_store(data):
     if not isinstance(poll, (int, float)) or isinstance(poll, bool) or not (0.3 <= poll <= 30):
         problems.append("settings.urlPollSeconds: must be 0.3..30")
         poll = 1.0
+    sizes = normalize_sizes(settings, "settings", problems)
     if problems:
         raise ValidationError(problems)
-    return {"version": SCHEMA_VERSION, "settings": {"urlPollSeconds": poll},
+    return {"version": SCHEMA_VERSION, "settings": dict({"urlPollSeconds": poll}, **sizes),
             "profiles": copy.deepcopy(out_profiles)}

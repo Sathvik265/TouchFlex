@@ -19,7 +19,7 @@ def prof(pid, ids=(), urls=(), buttons=None, fallback=False, enabled=True):
 
 class CompilerTest(unittest.TestCase):
     def setUp(self):
-        self.default = schema.normalize_store(defaults.default_store())
+        self.default = schema.normalize_store(defaults.default_store(include_mine=False))
 
     def test_defaults_compile_and_validate(self):
         items = compiler.compile_items(self.default)
@@ -83,7 +83,7 @@ class CompilerTest(unittest.TestCase):
                                                   overrides={"com.brave.Browser": "nope"}), ["brave"])
 
     def test_disabled_profile_falls_back(self):
-        raw = copy.deepcopy(defaults.default_store())
+        raw = copy.deepcopy(defaults.default_store(include_mine=False))
         for p in raw["profiles"]:
             if p["id"] == "finder":
                 p["enabled"] = False

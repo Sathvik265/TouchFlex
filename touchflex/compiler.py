@@ -19,6 +19,7 @@ Notes taken from MTMR's source (v0.28):
 `overrides` ({bundle_id: profile_id}) is used by the URL watcher: it moves
 one browser to the profile whose matchUrlPatterns matched the active tab.
 """
+import copy
 import json
 import re
 
@@ -112,10 +113,95 @@ def compile_action(a, trigger):
 
 
 WIDGET_TYPES = {"time": "timeButton"}
+DEFAULT_SF_PT = 15          # MTMR's hard-coded systemName point size
+DEFAULT_ICON_COLOR = "#ffffff"
 
 
-def compile_button(b, match):
+class Ctx:
+    """Effective size settings for one profile + pre-rendered icons."""
+
+    def __init__(self, settings, profile, rendered, warnings):
+        self.settings, self.profile = settings, profile
+        self.rendered, self.warnings = rendered, warnings
+
+    def pick(self, b, key):
+        for src in (b, self.profile, self.settings):
+            v = src.get(key) if src else None
+            if v not in (None, ""):
+                return v
+        return None
+
+    def scale_width(self, w):
+        s = self.pick({}, "widthScale") or 1
+        return max(10, int(round(w * s))) if w else w
+
+    def warn(self, msg):
+        if self.warnings is not None and msg not in self.warnings:
+            self.warnings.append(msg)
+
+
+def _sf_job(ctx, b):
+    size, color = ctx.pick(b, "iconSize"), ctx.pick(b, "iconColor")
+    if size is None and color is None:
+        return None
+    return (b["icon"]["value"], size or DEFAULT_SF_PT, (color or DEFAULT_ICON_COLOR).lower())
+
+
+def _sized_b64(ctx, b64, size):
+    from . import icons
+    try:
+        return icons.resize_image(b64, size)
+    except icons.IconError as e:
+        ctx.warn(f"icon not resized ({e}); using original size")
+        return b64
+
+
+def _image_for(ctx, b):
+    icon = b.get("icon")
+    if not icon or icon["kind"] == "emoji":
+        return None
+    if icon["kind"] == "sf":
+        job = _sf_job(ctx, b)
+        if job:
+            png = ctx.rendered.get(job)
+            if png:
+                return {"base64": png}
+            ctx.warn(f"SF Symbol '{icon['value']}' could not be rendered at a custom size/colour; using MTMR's default")
+        return {"systemName": icon["value"]}
+    size = ctx.pick(b, "iconSize")
+    return {"base64": _sized_b64(ctx, icon["value"], size) if size else icon["value"]}
+
+
+def combine_match(profile_pattern, item_pattern):
+    """AND a preset item's own (unanchored) matchAppId with the profile's."""
+    if not item_pattern:
+        return profile_pattern
+    return "^(?=.*?(?:" + item_pattern + "))" + profile_pattern[1:]
+
+
+def _raw_item(ctx, b, match):
+    item = copy.deepcopy(b["item"])
+    if isinstance(item.get("width"), (int, float)) and not isinstance(item.get("width"), bool):
+        item["width"] = ctx.scale_width(item["width"])
+    size = b.get("iconSize") or ctx.pick({}, "iconSize")
+    img = item.get("image")
+    if size and isinstance(img, dict):
+        if "base64" in img:
+            item["image"] = {"base64": _sized_b64(ctx, img["base64"], size)}
+        elif "systemName" in img:
+            color = ctx.pick(b, "iconColor") or DEFAULT_ICON_COLOR
+            png = ctx.rendered.get((img["systemName"], size, color.lower()))
+            if png:
+                item["image"] = {"base64": png}
+    item["matchAppId"] = combine_match(match, item.get("matchAppId"))
+    return item
+
+
+def compile_button(b, match, ctx=None):
+    ctx = ctx or Ctx({}, {}, {}, None)
     t = b["type"]
+    if t == "mtmr":
+        return _raw_item(ctx, b, match)
     item = {}
     if t == "button":
         item["type"] = "staticButton"
@@ -130,13 +216,15 @@ def compile_button(b, match):
         item["refreshInterval"] = b["refreshInterval"]
     elif t == "widget":
         item["type"] = WIDGET_TYPES.get(b["widget"], b["widget"])
+        item.update(b.get("params") or {})
     else:  # pragma: no cover - schema guarantees the type
         raise ValueError(t)
-    img = _image(b.get("icon"))
-    if img and t != "widget":
-        item["image"] = img
+    if t != "widget":
+        img = _image_for(ctx, b)
+        if img:
+            item["image"] = img
     if b.get("width"):
-        item["width"] = b["width"]
+        item["width"] = ctx.scale_width(b["width"])
     item["align"] = b["align"]
     if t in ("button", "scriptTitle"):
         item["bordered"] = b["bordered"]
@@ -150,16 +238,48 @@ def compile_button(b, match):
     return item
 
 
-def compile_items(store, overrides=None):
-    """Return the list of MTMR item dicts. `store` must be normalised."""
+def _render_jobs(store, patterns):
+    jobs = set()
+    st = store.get("settings", {})
+    for p in store["profiles"]:
+        if not p["enabled"] or patterns.get(p["id"]) is None:
+            continue
+        ctx = Ctx(st, p, {}, None)
+        for b in p["buttons"]:
+            if b.get("icon") and b["icon"]["kind"] == "sf" and b["type"] != "widget":
+                job = _sf_job(ctx, b)
+                if job:
+                    jobs.add(job)
+            if b["type"] == "mtmr" and isinstance(b["item"].get("image"), dict) and "systemName" in b["item"]["image"]:
+                size = b.get("iconSize") or ctx.pick({}, "iconSize")
+                if size:
+                    jobs.add((b["item"]["image"]["systemName"], size,
+                              (ctx.pick(b, "iconColor") or DEFAULT_ICON_COLOR).lower()))
+    return jobs
+
+
+def compile_items(store, overrides=None, warnings=None):
+    """Return the list of MTMR item dicts. `store` must be normalised.
+    Non-fatal problems (e.g. an icon that could not be resized) are appended
+    to `warnings` when given."""
     patterns = profile_patterns(store, overrides)
+    rendered = {}
+    jobs = _render_jobs(store, patterns)
+    if jobs:
+        from . import icons
+        try:
+            rendered = icons.render_sf_many(sorted(jobs))
+        except icons.IconError as e:
+            if warnings is not None:
+                warnings.append(f"SF Symbols not resized: {e}")
     items = []
     for p in store["profiles"]:
         pat = patterns.get(p["id"])
         if not p["enabled"] or pat is None:
             continue
+        ctx = Ctx(store.get("settings", {}), p, rendered, warnings)
         for b in p["buttons"]:
-            items.append(compile_button(b, pat))
+            items.append(compile_button(b, pat, ctx))
     return items
 
 
@@ -210,6 +330,9 @@ def estimate_width(b):
     if b.get("width"):
         return b["width"]
     t = b["type"]
+    if t == "mtmr":
+        w = b["item"].get("width")
+        return w if isinstance(w, (int, float)) and not isinstance(w, bool) else 60
     if t in ("volume", "brightness"):
         return 180
     if t == "widget":

@@ -174,13 +174,13 @@ def _check_action(a, path, problems):
         problems.append(f"{path}.url: required")
 
 
-def validate_items(items):
+def validate_items(items, prefix="items"):
     """Return a list of problems ([] = MTMR 0.28 will decode it)."""
     problems = []
     if not isinstance(items, list):
-        return ["top level must be an array"]
+        return [f"{prefix}: must be an array"]
     for i, it in enumerate(items):
-        p = f"items[{i}]"
+        p = f"{prefix}[{i}]"
         if not isinstance(it, dict):
             problems.append(f"{p}: must be an object")
             continue
@@ -192,6 +192,36 @@ def validate_items(items):
             problems.append(f"{p}.title: staticButton requires a title string")
         if t in ("appleScriptTitledButton", "shellScriptTitledButton"):
             _check_source(it.get("source"), f"{p}.source", problems)
+        if t == "group":
+            problems.extend(validate_items(it.get("items"), f"{p}.items"))
+        if t == "swipe":
+            if not isinstance(it.get("direction"), str):
+                problems.append(f"{p}.direction: swipe requires a direction")
+            if not isinstance(it.get("fingers"), int) or isinstance(it.get("fingers"), bool):
+                problems.append(f"{p}.fingers: swipe requires an integer")
+            for k in ("sourceApple", "sourceBash"):
+                if k in it:
+                    _check_source(it[k], f"{p}.{k}", problems)
+        if "alternativeImages" in it:
+            if not isinstance(it["alternativeImages"], dict):
+                problems.append(f"{p}.alternativeImages: must be an object")
+            else:
+                for k, v in it["alternativeImages"].items():
+                    _check_source(v, f"{p}.alternativeImages.{k}", problems)
+        for k in ("longActionAppleScript",):
+            if it.get("longAction") == "appleScript":
+                _check_source(it.get(k), f"{p}.{k}", problems)
+        if it.get("action") == "appleScript":
+            _check_source(it.get("actionAppleScript"), f"{p}.actionAppleScript", problems)
+        for k in ("action", "longAction"):
+            if k in it and it[k] not in VALID_ACTIONS:
+                problems.append(f"{p}.{k}: unknown {it[k]!r}")
+        if it.get("action") in ("hidKey", "keyPress", "keyCombo") and not isinstance(it.get("keycode"), int):
+            problems.append(f"{p}.keycode: required")
+        if it.get("action") == "shellScript" and not isinstance(it.get("executablePath"), str):
+            problems.append(f"{p}.executablePath: required")
+        if it.get("action") == "openUrl" and not isinstance(it.get("url"), str):
+            problems.append(f"{p}.url: required")
         if "refreshInterval" in it and (not isinstance(it["refreshInterval"], (int, float)) or isinstance(it["refreshInterval"], bool)):
             problems.append(f"{p}.refreshInterval: must be a number")
         if "width" in it and (not isinstance(it["width"], (int, float)) or isinstance(it["width"], bool)):

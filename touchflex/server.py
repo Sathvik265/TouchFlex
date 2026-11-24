@@ -20,8 +20,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from . import compiler, keys, macos, mtmr, schema, store
-from .defaults import default_store
+from . import compiler, keys, macos, mtmr, presets, schema, store
+from .defaults import MY_PROFILE_ID, current_mtmr_profile, default_store
 from .engine import ENGINE, load_state
 from .schema import ValidationError
 
@@ -44,6 +44,11 @@ def palette():
         "buttonTypes": list(schema.BUTTON_TYPES),
         "actionKinds": list(schema.ACTION_KINDS),
         "browsers": schema.BROWSERS,
+        "widgetParams": {w: {k: list(v) for k, v in spec.items()} for w, spec in schema.WIDGET_PARAMS.items()},
+        "widgetDefaults": schema.WIDGET_PARAM_DEFAULTS,
+        "iconSizeRange": schema.ICON_SIZE_RANGE,
+        "widthScaleRange": schema.WIDTH_SCALE_RANGE,
+        "mtmrTypes": sorted(mtmr.VALID_TYPES),
     }
 
 
@@ -71,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (extra or {}):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -134,6 +140,11 @@ class Handler(BaseHTTPRequestHandler):
                                    "frontmost": macos.frontmost_bundle_id()})
             if path == "/api/compiled":
                 return self._send(HTTPStatus.OK, ENGINE.compiled_bytes())
+            if path == "/api/presets":
+                return self._json({"presets": presets.list_presets(), "license": "Unlicense (public domain)",
+                                   "source": "https://github.com/Toxblh/MTMR-presets"})
+            if path.startswith("/presets/"):
+                return self._preset_file(path[len("/presets/"):])
             if path == "/api/export":
                 body = json.dumps(store.load(), indent=2, ensure_ascii=False).encode("utf-8")
                 return self._send(HTTPStatus.OK, body, extra={
@@ -191,6 +202,24 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(HTTPStatus.BAD_REQUEST, "mode must be replace or merge")
                 st = store.save(incoming)
                 return self._json({"store": st, "widths": preview(st)})
+            if path == "/api/presets/import":
+                return self._import_preset(body)
+            if path == "/api/import-current-mtmr":
+                prof, warnings = current_mtmr_profile()
+                if not prof:
+                    return self._error(HTTPStatus.CONFLICT, "no MTMR items.json (or backup) to import", warnings)
+                cur = store.load()
+                old = next((p for p in cur["profiles"] if p["id"] == MY_PROFILE_ID), None)
+                if old:
+                    old["buttons"] = prof["buttons"]
+                    old["source"] = prof.get("source")
+                else:
+                    has_fb = any(p["fallback"] and p["enabled"] for p in cur["profiles"])
+                    prof["fallback"] = not has_fb
+                    prof["enabled"] = not has_fb
+                    cur["profiles"].append(prof)
+                st = store.save(cur)
+                return self._json({"store": st, "widths": preview(st), "warnings": warnings, "profileId": MY_PROFILE_ID})
             if path == "/api/reset-defaults":
                 if body.get("confirm") is not True:
                     return self._error(HTTPStatus.BAD_REQUEST, "confirm: true required")
@@ -201,6 +230,47 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "validation failed", e.problems)
         except (ValueError, FileNotFoundError, OSError) as e:
             return self._error(HTTPStatus.CONFLICT, str(e))
+
+    def _import_preset(self, body):
+        pid = body.get("id")
+        mode = body.get("mode", "new")
+        if not isinstance(pid, str) or mode not in ("new", "fallback"):
+            return self._error(HTTPStatus.BAD_REQUEST, "id and mode (new|fallback) required")
+        try:
+            prof, warnings = presets.to_profile(pid)
+        except KeyError:
+            return self._error(HTTPStatus.NOT_FOUND, "no such preset")
+        cur = store.load()
+        ids = {p["id"] for p in cur["profiles"]}
+        base, n = prof["id"], 2
+        while prof["id"] in ids:
+            prof["id"] = f"{base[:60]}-{n}"
+            n += 1
+        if mode == "fallback":
+            for p in cur["profiles"]:
+                if p["fallback"] and p["enabled"]:
+                    p["enabled"] = False
+            prof["fallback"] = True
+            prof["enabled"] = True
+            cur["profiles"].append(prof)
+        else:
+            fb = next((i for i, p in enumerate(cur["profiles"]) if p["fallback"]), len(cur["profiles"]))
+            cur["profiles"].insert(fb, prof)
+        st = store.save(cur)
+        return self._json({"store": st, "widths": preview(st), "warnings": warnings, "profileId": prof["id"]})
+
+    def _preset_file(self, rel):
+        """Screenshots/icons from the vendored preset library (images only)."""
+        from urllib.parse import unquote
+        rel = os.path.normpath(unquote(rel))
+        full = os.path.join(presets.ROOT, rel)
+        if (rel.startswith("..") or os.path.isabs(rel)
+                or not os.path.realpath(full).startswith(os.path.realpath(presets.ROOT) + os.sep)
+                or not rel.lower().endswith((".png", ".jpg", ".jpeg", ".gif")) or not os.path.isfile(full)):
+            return self._error(HTTPStatus.NOT_FOUND, "not found")
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        with open(full, "rb") as f:
+            return self._send(HTTPStatus.OK, f.read(), ctype, extra={"Cache-Control": "max-age=3600"})
 
     def _static(self, path):
         if path in ("", "/"):

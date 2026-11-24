@@ -11,7 +11,7 @@ from touchflex import compiler, defaults, mtmr
 
 
 def compiled():
-    return compiler.dumps(compiler.compile_store(defaults.default_store()))
+    return compiler.dumps(compiler.compile_store(defaults.default_store(include_mine=False)))
 
 
 class KqueueWatcher:

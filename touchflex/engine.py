@@ -48,9 +48,10 @@ class Engine:
                       "automationDenied": [], "lastWrite": None}
 
     # ---- apply -----------------------------------------------------------
-    def compiled_bytes(self, st=None, overrides=None):
+    def compiled_bytes(self, st=None, overrides=None, warnings=None):
         st = st or store.load()
-        return compiler.dumps(compiler.compile_items(st, self.overrides if overrides is None else overrides))
+        return compiler.dumps(compiler.compile_items(
+            st, self.overrides if overrides is None else overrides, warnings))
 
     def apply(self, *, user=False, **kw):
         """Compile and install. user=True also un-pauses after a restore."""
@@ -61,8 +62,10 @@ class Engine:
                 # Apply, nor after "Restore original MTMR config".
                 if s.get("paused") or not s.get("activated"):
                     return {"changed": False, "paused": True}
+            warnings = []
             try:
-                res = mtmr.write_items(self.compiled_bytes(), **kw)
+                res = mtmr.write_items(self.compiled_bytes(warnings=warnings), **kw)
+                res["warnings"] = warnings
             except Exception as e:
                 self.last_error = str(e)
                 raise

@@ -1,0 +1,1562 @@
+{
+ "preset": [
+  {
+   "file": "preset/1296d7615aba17c4.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "YandexMusicPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/3f2ddfebceea2910.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "egerix"
+   ],
+   "w": 32,
+   "h": 32
+  },
+  {
+   "file": "preset/603cd923dccb3913.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "MTMR-presets"
+   ],
+   "w": 70,
+   "h": 54
+  },
+  {
+   "file": "preset/6dafba32ebc7376f.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "simplest"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/8eabdb37b4681855.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "asimthecat"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/93e7e4c027a1e8c8.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "AS",
+    "AaronsPreset",
+    "AccessRetrieved",
+    "Adm",
+    "Lola",
+    "ML-Present",
+    "Prashant_Kesharwani",
+    "Wonz",
+    "bigBen",
+    "bobrosoft",
+    "bruneitor",
+    "darkomen78",
+    "deethereal_preset",
+    "dock-pro",
+    "exdial",
+    "harad1",
+    "klaus_preset",
+    "lensonyuan",
+    "luongvo209",
+    "mrcsmxms",
+    "munchikin",
+    "r12habh",
+    "sn0wcooder",
+    "spaniakos",
+    "zhaoruheng"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/9743b1c681648e0c.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "asimthecat"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/c117adbaa0b13db3.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "AS",
+    "AaronsPreset",
+    "AccessRetrieved",
+    "ML-Present",
+    "Prashant_Kesharwani",
+    "Wonz",
+    "harad1",
+    "lensonyuan",
+    "luongvo209",
+    "munchikin",
+    "sn0wcooder",
+    "spaniakos"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/e93ef7b8f437f16c.png",
+   "name": "Activity Monitor",
+   "presets": [
+    "simplest"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/24b127ea5d647a88.png",
+   "name": "battery",
+   "presets": [
+    "Frityet"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/5cc24fe64678072b.png",
+   "name": "battery",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/7d7e7ee9645b5a0c.png",
+   "name": "battery",
+   "presets": [
+    "darkomen78",
+    "lensonyuan",
+    "munchikin",
+    "sn0wcooder",
+    "zhaoruheng"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/882ea715222ccc8e.png",
+   "name": "battery",
+   "presets": [
+    "RenaldiPranata",
+    "egerix"
+   ],
+   "w": 32,
+   "h": 32
+  },
+  {
+   "file": "preset/06639b274db48f43.png",
+   "name": "brightness slider",
+   "presets": [
+    "Lola",
+    "pythonicninja"
+   ],
+   "w": 32,
+   "h": 32
+  },
+  {
+   "file": "preset/2c4395a1b3de4fed.png",
+   "name": "brightness slider",
+   "presets": [
+    "Aldiskatel",
+    "Prashant_Kesharwani",
+    "aadi_vs_anand",
+    "adorow",
+    "harad1",
+    "packy",
+    "spaniakos"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/753b4bdc2527967d.png",
+   "name": "brightness slider",
+   "presets": [
+    "exdial"
+   ],
+   "w": 24,
+   "h": 64
+  },
+  {
+   "file": "preset/7dc87a42303d8376.png",
+   "name": "brightness slider",
+   "presets": [
+    "AaronsPreset",
+    "AlexHg",
+    "BitYoungjae",
+    "Frityet",
+    "docceri",
+    "dock-pro",
+    "e-simpson",
+    "megatops",
+    "sn0wcooder"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/d410d49816f0b39a.png",
+   "name": "brightness slider",
+   "presets": [
+    "anmull"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/fda62694eaee0e5c.png",
+   "name": "brightness slider",
+   "presets": [
+    "munchikin",
+    "prateek3255"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/219f72a75c3edbd3.png",
+   "name": "button",
+   "presets": [
+    "lensonyuan",
+    "r12habh"
+   ],
+   "w": 26,
+   "h": 26
+  },
+  {
+   "file": "preset/3b7bbe007e8808b7.png",
+   "name": "button",
+   "presets": [
+    "antoffeeWebDevPreset"
+   ],
+   "w": 68,
+   "h": 64
+  },
+  {
+   "file": "preset/3cf367276c98f9db.png",
+   "name": "button",
+   "presets": [
+    "sw0rl0k"
+   ],
+   "w": 54,
+   "h": 35
+  },
+  {
+   "file": "preset/7a556e98834e287f.png",
+   "name": "button",
+   "presets": [
+    "exdial"
+   ],
+   "w": 48,
+   "h": 48
+  },
+  {
+   "file": "preset/8d02404a892f5dcf.png",
+   "name": "button",
+   "presets": [
+    "sn0wcooder"
+   ],
+   "w": 51,
+   "h": 37
+  },
+  {
+   "file": "preset/9a1fd20c43e0239c.png",
+   "name": "button",
+   "presets": [
+    "munchikin",
+    "sn0wcooder",
+    "sw0rl0k"
+   ],
+   "w": 54,
+   "h": 35
+  },
+  {
+   "file": "preset/b68935ff92068295.png",
+   "name": "Calculator",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/20f96bf67aa04675.png",
+   "name": "CLion",
+   "presets": [
+    "AaronsPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/30259feaf8319865.png",
+   "name": "clock",
+   "presets": [
+    "harad1"
+   ],
+   "w": 96,
+   "h": 64
+  },
+  {
+   "file": "preset/43499a5d81b42a8f.png",
+   "name": "clock",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/2aaa13417138365d.png",
+   "name": "close MTMR",
+   "presets": [
+    "prateek3255"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/610e176cb021974b.png",
+   "name": "close MTMR",
+   "presets": [
+    "simplest"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/639cc3ea380860dd.png",
+   "name": "close MTMR",
+   "presets": [
+    "lensonyuan",
+    "r12habh"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/8021805b8035c6f2.png",
+   "name": "close MTMR",
+   "presets": [
+    "Lola",
+    "Wonz"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/929d168c671ea537.png",
+   "name": "close MTMR",
+   "presets": [
+    "Prashant_Kesharwani"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/a629be1d0b833c9c.png",
+   "name": "close MTMR",
+   "presets": [
+    "AccessRetrieved",
+    "Toxblh",
+    "egerix",
+    "packy",
+    "packymod",
+    "zwb124"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/d6665a28ade2942c.png",
+   "name": "close MTMR",
+   "presets": [
+    "BitYoungjae"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/fd58ea9067a7760d.png",
+   "name": "close MTMR",
+   "presets": [
+    "Prashant_Kesharwani",
+    "luongvo209",
+    "spaniakos"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/5beef8597653abed.png",
+   "name": "clouds",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/b9a17ce383e2ded6.png",
+   "name": "computer",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/09cf495e47ce6063.png",
+   "name": "cpu",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/8b62c91439a3e07a.png",
+   "name": "currency",
+   "presets": [
+    "Prashant_Kesharwani"
+   ],
+   "w": 121,
+   "h": 64
+  },
+  {
+   "file": "preset/9102fe8b03b37a63.png",
+   "name": "currency",
+   "presets": [
+    "Prashant_Kesharwani"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/133f81c3c9846365.png",
+   "name": "delete",
+   "presets": [
+    "patcheco"
+   ],
+   "w": 102,
+   "h": 62
+  },
+  {
+   "file": "preset/0de0fbcbde3682dd.png",
+   "name": "display sleep",
+   "presets": [
+    "ML-Present",
+    "Prashant_Kesharwani",
+    "luongvo209",
+    "spaniakos"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/0e9acb9e0df032ee.png",
+   "name": "display sleep",
+   "presets": [
+    "patcheco"
+   ],
+   "w": 100,
+   "h": 57
+  },
+  {
+   "file": "preset/49df179c4d7d1a56.png",
+   "name": "display sleep",
+   "presets": [
+    "egerix"
+   ],
+   "w": 48,
+   "h": 48
+  },
+  {
+   "file": "preset/85f67fe9d37da9e1.png",
+   "name": "Docker",
+   "presets": [
+    "antoffeeWebDevPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/5103acc81f74e980.png",
+   "name": "esc",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/13685a73cacb9a2f.png",
+   "name": "Finder",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/9cbae1a9d1fa2711.png",
+   "name": "Finder",
+   "presets": [
+    "AS",
+    "utkini"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/7cb3a3dbb42a34bd.png",
+   "name": "Firefox",
+   "presets": [
+    "sw0rl0k"
+   ],
+   "w": 64,
+   "h": 60
+  },
+  {
+   "file": "preset/75ce38909eb420f7.png",
+   "name": "firefox nightly",
+   "presets": [
+    "de1ayer"
+   ],
+   "w": 30,
+   "h": 30
+  },
+  {
+   "file": "preset/2dda4ee63c8043b9.png",
+   "name": "github-mark-white",
+   "presets": [
+    "packy",
+    "packymod"
+   ],
+   "w": 65,
+   "h": 64
+  },
+  {
+   "file": "preset/014d43f40b3e96c2.png",
+   "name": "GitKraken",
+   "presets": [
+    "AlexHg"
+   ],
+   "w": 73,
+   "h": 64
+  },
+  {
+   "file": "preset/8ccc373c855bd823.png",
+   "name": "Google Chrome",
+   "presets": [
+    "AlexHg"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/abd157699d29c04c.png",
+   "name": "Google Chrome",
+   "presets": [
+    "AlexHg"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/c0e22fa22fe1b423.png",
+   "name": "Google Chrome",
+   "presets": [
+    "r12habh"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/fe3d3bf1fdcadba9.png",
+   "name": "Google Chrome",
+   "presets": [
+    "AlexHg"
+   ],
+   "w": 62,
+   "h": 64
+  },
+  {
+   "file": "preset/48aae186be2283ad.png",
+   "name": "google.com",
+   "presets": [
+    "Frityet",
+    "Prashant_Kesharwani"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/0c48bb5b5553a398.png",
+   "name": "Hyper",
+   "presets": [
+    "AlexHg"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/1c2725b159cc2415.png",
+   "name": "iTerm",
+   "presets": [
+    "AaronsPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/4f0b1d2ec5f96437.png",
+   "name": "iterm",
+   "presets": [
+    "de1ayer"
+   ],
+   "w": 35,
+   "h": 35
+  },
+  {
+   "file": "preset/a14df8383296c18c.png",
+   "name": "Launchpad",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/7f4b0998e2756d6e.png",
+   "name": "Music",
+   "presets": [
+    "Adm",
+    "Aldiskatel",
+    "Prashant_Kesharwani",
+    "Toxblh",
+    "aadi_vs_anand",
+    "bigBen",
+    "donaldzou",
+    "harad1",
+    "zwb124"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/a38b40de4f5fa83e.png",
+   "name": "Music",
+   "presets": [
+    "anmull"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/86ea7f062dbcd3f6.png",
+   "name": "MySQLWorkbench",
+   "presets": [
+    "AlexHg"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/777ad1bb34dd7a7c.png",
+   "name": "Notes",
+   "presets": [
+    "munchikin",
+    "utkini"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/58a174c84c0745b9.png",
+   "name": "Notion",
+   "presets": [
+    "sw0rl0k"
+   ],
+   "w": 60,
+   "h": 60
+  },
+  {
+   "file": "preset/612d035cfe6ded4b.png",
+   "name": "pomodoro",
+   "presets": [
+    "Prashant_Kesharwani"
+   ],
+   "w": 91,
+   "h": 64
+  },
+  {
+   "file": "preset/63ebd582d0ddcbc2.png",
+   "name": "profile",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/af19b1458c77e67d.png",
+   "name": "PyCharm",
+   "presets": [
+    "AaronsPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/6b4c97f98d080a17.png",
+   "name": "ram",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/657de63c38c8fcd1.png",
+   "name": "Reminders",
+   "presets": [
+    "Toxblh"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/739f255dff3d17e9.png",
+   "name": "Reminders",
+   "presets": [
+    "utkini"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/2075d4d8585cd729.png",
+   "name": "Safari",
+   "presets": [
+    "utkini"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/3d2558bb7085d1e7.png",
+   "name": "Safari",
+   "presets": [
+    "mukmyash"
+   ],
+   "w": 24,
+   "h": 24
+  },
+  {
+   "file": "preset/d10e03d1ef2e4c20.png",
+   "name": "Safari",
+   "presets": [
+    "mukmyash"
+   ],
+   "w": 60,
+   "h": 60
+  },
+  {
+   "file": "preset/d20ce0037afcba7b.png",
+   "name": "Safari",
+   "presets": [
+    "utkini"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/d39c82e2a802ae76.png",
+   "name": "Safari",
+   "presets": [
+    "ReDetection"
+   ],
+   "w": 65,
+   "h": 64
+  },
+  {
+   "file": "preset/e04d335b8db5231d.png",
+   "name": "Safari",
+   "presets": [
+    "mukmyash"
+   ],
+   "w": 60,
+   "h": 60
+  },
+  {
+   "file": "preset/e512119dc0b503f3.png",
+   "name": "Safari",
+   "presets": [
+    "Adm"
+   ],
+   "w": 48,
+   "h": 48
+  },
+  {
+   "file": "preset/f6de91b59227dafd.png",
+   "name": "ScreenSaverEngine",
+   "presets": [
+    "darkomen78",
+    "munchikin",
+    "ohheyjosh",
+    "zhaoruheng"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/64ee2d9efc7b2000.png",
+   "name": "screenshot",
+   "presets": [
+    "anmull"
+   ],
+   "w": 138,
+   "h": 64
+  },
+  {
+   "file": "preset/35535104aa824c92.png",
+   "name": "set",
+   "presets": [
+    "lensonyuan"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/a37d20aa0924da8e.png",
+   "name": "set",
+   "presets": [
+    "anmull",
+    "spaniakos"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/d5066316d68b564d.png",
+   "name": "set",
+   "presets": [
+    "anmull",
+    "spaniakos"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/fd031bd35045203a.png",
+   "name": "set",
+   "presets": [
+    "simplest"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/8c616a66ab33f408.png",
+   "name": "sleep",
+   "presets": [
+    "Frityet"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/f00c55dd9ff9c69b.png",
+   "name": "sleep",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/2ff01eed45c0b196.png",
+   "name": "Spotify",
+   "presets": [
+    "Adm",
+    "Aldiskatel",
+    "AlexHg",
+    "Alsastre",
+    "Frityet",
+    "JieqiangHe",
+    "Toxblh",
+    "Wonz",
+    "aadi_vs_anand",
+    "adorow",
+    "asimthecat",
+    "bobrosoft",
+    "deethereal_preset",
+    "edoardoo",
+    "eighteeneightythree",
+    "harad1",
+    "klaus_preset",
+    "kocierik",
+    "luchesigui",
+    "luongvo209",
+    "pinkelPreset",
+    "prateek3255",
+    "pythonicninja",
+    "sn0wcooder",
+    "spaniakos",
+    "thdctrt"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/fffab02f67203569.png",
+   "name": "Spotify",
+   "presets": [
+    "Toxblh",
+    "sn0wcooder",
+    "spaniakos"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/fa1e097675c94755.png",
+   "name": "Sublime Text",
+   "presets": [
+    "utkini"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/4dc41d21fbeead01.png",
+   "name": "sun-photoaidcom-greyscale",
+   "presets": [
+    "packymod"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/045c91f48c1276ea.png",
+   "name": "System Events",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/076b12e24e945a77.png",
+   "name": "System Events",
+   "presets": [
+    "eighteeneightythree"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/233f9f4058464162.png",
+   "name": "System Events",
+   "presets": [
+    "AS"
+   ],
+   "w": 53,
+   "h": 64
+  },
+  {
+   "file": "preset/2e7865440d73f1b3.png",
+   "name": "System Events",
+   "presets": [
+    "eighteeneightythree"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/32ed2c258a2b3b7a.png",
+   "name": "System Events",
+   "presets": [
+    "eighteeneightythree"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/5bf45b8333652ff7.png",
+   "name": "System Events",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/636cda24043941d7.png",
+   "name": "System Events",
+   "presets": [
+    "eighteeneightythree"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/732950ee62cdf987.png",
+   "name": "System Events",
+   "presets": [
+    "antoffeeWebDevPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/7b104b5cc3eb99a9.png",
+   "name": "System Events",
+   "presets": [
+    "eighteeneightythree"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/7dcba32ce1a5e633.png",
+   "name": "System Events",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/807623fd09db8478.png",
+   "name": "System Events",
+   "presets": [
+    "donaldzou"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/82ee9818ddaf3343.png",
+   "name": "System Events",
+   "presets": [
+    "anmull"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/842eadbbb64d301a.png",
+   "name": "System Events",
+   "presets": [
+    "Lola"
+   ],
+   "w": 87,
+   "h": 64
+  },
+  {
+   "file": "preset/91108bcf19cf5d21.png",
+   "name": "System Events",
+   "presets": [
+    "trumad"
+   ],
+   "w": 30,
+   "h": 30
+  },
+  {
+   "file": "preset/9ffd8c208611bdb6.png",
+   "name": "System Events",
+   "presets": [
+    "AccessRetrieved",
+    "RenaldiPranata",
+    "zwb124"
+   ],
+   "w": 44,
+   "h": 44
+  },
+  {
+   "file": "preset/b1ed3f7b7d80c72f.png",
+   "name": "System Events",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/bb97a0db7f96bff0.png",
+   "name": "System Events",
+   "presets": [
+    "eighteeneightythree"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/c66e9f0b0a7275b2.png",
+   "name": "System Events",
+   "presets": [
+    "Lola"
+   ],
+   "w": 61,
+   "h": 64
+  },
+  {
+   "file": "preset/c7e9fec8c9b745a1.png",
+   "name": "System Events",
+   "presets": [
+    "antoffeeWebDevPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/c83a9ad90b9cf15a.png",
+   "name": "System Events",
+   "presets": [
+    "anmull"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/d338f3911e9e3a18.png",
+   "name": "System Events",
+   "presets": [
+    "eighteeneightythree"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/dbb671a18840fabf.png",
+   "name": "System Events",
+   "presets": [
+    "luchesigui"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/fe18683c4214346d.png",
+   "name": "System Events",
+   "presets": [
+    "utkini"
+   ],
+   "w": 50,
+   "h": 50
+  },
+  {
+   "file": "preset/368d3f7f6b0f1026.png",
+   "name": "System Preferences",
+   "presets": [
+    "e-simpson"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/23e07daeaa52a478.png",
+   "name": "Telegram",
+   "presets": [
+    "sw0rl0k"
+   ],
+   "w": 60,
+   "h": 60
+  },
+  {
+   "file": "preset/a399ea63f65b093c.png",
+   "name": "Telegram",
+   "presets": [
+    "MTMR-presets",
+    "YandexMusicPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/ab116440efc26f02.png",
+   "name": "trackpad",
+   "presets": [
+    "minimalistic"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/adc06df061fd08f9.png",
+   "name": "translate.google.com",
+   "presets": [
+    "MTMR-presets",
+    "YandexMusicPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/279727bed81e4ffc.png",
+   "name": "visual studio code",
+   "presets": [
+    "de1ayer",
+    "munchikin"
+   ],
+   "w": 30,
+   "h": 30
+  },
+  {
+   "file": "preset/374969ff061267dc.png",
+   "name": "Visual Studio Code",
+   "presets": [
+    "sw0rl0k"
+   ],
+   "w": 68,
+   "h": 60
+  },
+  {
+   "file": "preset/aec316ebec2ba47d.png",
+   "name": "Visual Studio Code",
+   "presets": [
+    "antoffeeWebDevPreset"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/7313443861d8d895.png",
+   "name": "volume slider",
+   "presets": [
+    "AaronsPreset",
+    "AlexHg",
+    "BitYoungjae",
+    "docceri"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/9b4733c9200e21c1.png",
+   "name": "volume slider",
+   "presets": [
+    "pythonicninja"
+   ],
+   "w": 32,
+   "h": 32
+  },
+  {
+   "file": "preset/c5a1626a44d15905.png",
+   "name": "volume slider",
+   "presets": [
+    "munchikin",
+    "prateek3255"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/d6579246bb60c667.png",
+   "name": "volume slider",
+   "presets": [
+    "BitYoungjae",
+    "Frityet",
+    "Lola",
+    "Prashant_Kesharwani",
+    "dock-pro",
+    "e-simpson",
+    "egerix",
+    "megatops",
+    "sn0wcooder"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/888daef4d4071230.png",
+   "name": "water pump off",
+   "presets": [
+    "RenaldiPranata"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/769ab2b243d37d3f.png",
+   "name": "water pump on",
+   "presets": [
+    "RenaldiPranata"
+   ],
+   "w": 64,
+   "h": 64
+  },
+  {
+   "file": "preset/e474980319852a72.png",
+   "name": "xnip",
+   "presets": [
+    "de1ayer"
+   ],
+   "w": 30,
+   "h": 30
+  },
+  {
+   "file": "preset/cfbf5cc4d5d0eabf.png",
+   "name": "Yandex Music Unofficial",
+   "presets": [
+    "MTMR-presets",
+    "YandexMusicPreset"
+   ],
+   "w": 64,
+   "h": 64
+  }
+ ],
+ "sf": [
+  "airplane",
+  "airpods",
+  "alarm",
+  "antenna.radiowaves.left.and.right",
+  "apple.logo",
+  "applelogo",
+  "applewatch",
+  "arrow.clockwise",
+  "arrow.counterclockwise",
+  "arrow.down",
+  "arrow.down.right.and.arrow.up.left",
+  "arrow.left",
+  "arrow.left.square",
+  "arrow.right",
+  "arrow.right.square",
+  "arrow.triangle.2.circlepath",
+  "arrow.up",
+  "arrow.up.left.and.arrow.down.right",
+  "arrow.uturn.backward",
+  "arrow.uturn.forward",
+  "atom",
+  "backward.end.fill",
+  "backward.fill",
+  "bag",
+  "battery.100",
+  "battery.25",
+  "battery.50",
+  "bell",
+  "bell.fill",
+  "bell.slash",
+  "bicycle",
+  "bold",
+  "bolt",
+  "bolt.fill",
+  "bookmark",
+  "bookmark.fill",
+  "brain",
+  "bubble.left",
+  "bubble.left.and.bubble.right",
+  "calendar",
+  "camera",
+  "camera.fill",
+  "capslock",
+  "car",
+  "cart",
+  "checkmark",
+  "checkmark.circle",
+  "chevron.down",
+  "chevron.left",
+  "chevron.left.forwardslash.chevron.right",
+  "chevron.right",
+  "chevron.up",
+  "circle.fill",
+  "clock",
+  "clock.fill",
+  "cloud",
+  "cloud.bolt",
+  "cloud.fill",
+  "cloud.rain",
+  "cloud.sun",
+  "command",
+  "control",
+  "cpu",
+  "creditcard",
+  "crop",
+  "curlybraces",
+  "delete.left",
+  "delete.right",
+  "desktopcomputer",
+  "display",
+  "doc",
+  "doc.on.clipboard",
+  "doc.on.doc",
+  "doc.text",
+  "dot.radiowaves.left.and.right",
+  "drop",
+  "envelope",
+  "envelope.fill",
+  "escape",
+  "exclamationmark.triangle",
+  "externaldrive",
+  "eye",
+  "eye.slash",
+  "eyedropper",
+  "figure.walk",
+  "flag",
+  "flag.fill",
+  "flame",
+  "folder",
+  "folder.badge.plus",
+  "folder.fill",
+  "forward.end.fill",
+  "forward.fill",
+  "gamecontroller",
+  "gear",
+  "gearshape",
+  "gearshape.2",
+  "gift",
+  "globe",
+  "gobackward.10",
+  "gobackward.15",
+  "gobackward.30",
+  "goforward.10",
+  "goforward.15",
+  "goforward.30",
+  "hammer",
+  "headphones",
+  "heart",
+  "heart.fill",
+  "hourglass",
+  "house",
+  "info.circle",
+  "internaldrive",
+  "ipad",
+  "iphone",
+  "italic",
+  "key",
+  "keyboard",
+  "ladybug",
+  "laptopcomputer",
+  "leaf",
+  "link",
+  "list.bullet",
+  "list.number",
+  "location",
+  "location.fill",
+  "lock",
+  "lock.fill",
+  "lock.open",
+  "macwindow",
+  "macwindow.badge.plus",
+  "magnifyingglass",
+  "map",
+  "memorychip",
+  "message",
+  "message.fill",
+  "mic",
+  "mic.fill",
+  "mic.slash.fill",
+  "minus",
+  "minus.circle",
+  "moon",
+  "moon.fill",
+  "moon.zzz",
+  "music.note",
+  "music.note.list",
+  "network",
+  "option",
+  "paintbrush",
+  "paperclip",
+  "paperplane",
+  "paperplane.fill",
+  "pause.fill",
+  "pencil",
+  "person",
+  "person.2",
+  "person.crop.circle",
+  "person.fill",
+  "phone",
+  "phone.fill",
+  "photo",
+  "pin",
+  "pin.fill",
+  "play.fill",
+  "playpause.fill",
+  "plus",
+  "plus.circle",
+  "plus.rectangle",
+  "power",
+  "powersleep",
+  "printer",
+  "puzzlepiece",
+  "questionmark.circle",
+  "record.circle",
+  "rectangle.split.1x2",
+  "rectangle.split.2x1",
+  "rectangle.split.3x1",
+  "repeat",
+  "repeat.1",
+  "return",
+  "safari",
+  "scissors",
+  "screwdriver",
+  "shift",
+  "shippingbox",
+  "shuffle",
+  "sidebar.left",
+  "sidebar.right",
+  "slider.horizontal.3",
+  "snowflake",
+  "sparkles",
+  "speaker.fill",
+  "speaker.slash.fill",
+  "speaker.wave.1.fill",
+  "speaker.wave.2.fill",
+  "speaker.wave.3.fill",
+  "square.and.arrow.down",
+  "square.and.arrow.up",
+  "square.and.pencil",
+  "square.fill",
+  "square.grid.2x2",
+  "star",
+  "star.fill",
+  "stop.fill",
+  "stopwatch",
+  "sun.max",
+  "sun.max.fill",
+  "sun.min",
+  "sun.min.fill",
+  "tag",
+  "terminal",
+  "text.aligncenter",
+  "text.alignleft",
+  "text.alignright",
+  "textformat",
+  "thermometer",
+  "timer",
+  "tram",
+  "trash",
+  "trash.fill",
+  "triangle.fill",
+  "tv",
+  "umbrella",
+  "underline",
+  "video",
+  "video.fill",
+  "video.slash.fill",
+  "wand.and.stars",
+  "wifi",
+  "wifi.slash",
+  "wind",
+  "wrench",
+  "xmark",
+  "xmark.circle",
+  "xmark.rectangle"
+ ]
+}

@@ -3,7 +3,31 @@
 
 const $ = (id) => document.getElementById(id);
 const S = { store: null, status: null, sel: null, btn: null, apps: { running: [], installed: [] },
-            palette: null, palTab: "Navigation", saveTimer: null, problems: [], overrides: {}, watch: {} };
+            palette: null, palTab: "Navigation", saveTimer: null, problems: [], overrides: {}, watch: {},
+            icons: { preset: [], sf: [] }, sfSet: new Set(), presets: null, iconTab: "SF Symbols", iconCb: null };
+
+// Colour themes: applied to every button of the open profile (MTMR can set a
+// button's background, border and - via TouchFlex re-rendering - SF icon colour;
+// it has no setting for title text colour or font size).
+const THEMES = {
+  "MTMR default": { color: null, bordered: true, iconColor: null },
+  "Borderless": { color: null, bordered: false, iconColor: null },
+  "Graphite": { color: "#2c2c2e", bordered: true, iconColor: "#e5e5ea" },
+  "Ocean": { color: "#0b3d5c", bordered: true, iconColor: "#9be7ff" },
+  "Sunset": { color: "#5c1f10", bordered: true, iconColor: "#ffd29d" },
+  "Forest": { color: "#173d24", bordered: true, iconColor: "#b8f5c6" },
+  "Rose": { color: "#4a1530", bordered: true, iconColor: "#ffb3d1" },
+  "Neon": { color: "#0d0d0d", bordered: true, iconColor: "#39ff14" },
+  "Mono light": { color: "#d1d1d6", bordered: true, iconColor: "#1c1c1e" },
+  "Rainbow": { cycle: ["#b3261e", "#c25e00", "#a68a00", "#2e7d32", "#00695c", "#1565c0", "#4527a0", "#6a1b9a"], bordered: true, iconColor: "#ffffff" },
+};
+const FRIENDLY = { staticButton: "button", appleScriptTitledButton: "⌥ script", shellScriptTitledButton: "$ script",
+  timeButton: "12:34", exitTouchbar: "✕", close: "✕", group: "▸ group", escape: "esc", delete: "del",
+  brightnessDown: "☀−", brightnessUp: "☀+", volumeDown: "🔉", volumeUp: "🔊", mute: "🔇", play: "⏯", next: "⏭", previous: "⏮",
+  illuminationUp: "⌨+", illuminationDown: "⌨−", volume: "🔊", brightness: "☀", swipe: "⇆ swipe" };
+const CUSTOM_BUTTON_TYPES = new Set(["staticButton", "appleScriptTitledButton", "shellScriptTitledButton", "escape", "delete",
+  "brightnessDown", "brightnessUp", "volumeDown", "volumeUp", "mute", "play", "next", "previous", "illuminationUp",
+  "illuminationDown", "sleep", "displaySleep", "exitTouchbar", "close"]);
 
 // ---- SF Symbol -> glyph for the preview (browsers cannot render SF Symbols)
 const GLYPH = {
@@ -19,7 +43,8 @@ const GLYPH = {
   "camera": "📷", "lock": "🔒", "bell": "🔔", "gear": "⚙", "music.note": "♪",
 };
 const WIDGET_TEXT = { escape: "esc", exitTouchbar: "✕", time: "12:34", battery: "🔋 87%", cpu: "CPU 12%", music: "♪ Now Playing",
-  dnd: "☾", darkMode: "◐", nightShift: "☀︎", inputsource: "EN", network: "↑↓ 1 KB/s", sleep: "☕", displaySleep: "☕" };
+  dnd: "☾", darkMode: "◐", nightShift: "☀︎", inputsource: "EN", network: "↑↓ 1 KB/s", sleep: "☕", displaySleep: "☕",
+  delete: "del", dock: "▣ ▣ ▣ ▣ dock", weather: "☁ 12°", yandexWeather: "☁ 12°", currency: "€ 0.92", pomodoro: "🍅 25:00", upnext: "📅 Next" };
 
 // ---- palette definitions ---------------------------------------------------
 const kc = (label, combo, icon, w = 44) => ({ type: "button", label, icon: icon ? { kind: "sf", value: icon } : null,
@@ -215,31 +240,216 @@ function renderEditor() {
   const uchips = $("url-chips"); uchips.replaceChildren();
   p.matchUrlPatterns.forEach((u, i) => uchips.append(el("span", { class: "chip" }, el("code", { text: u }),
     el("button", { "aria-label": `Remove ${u}`, text: "✕", onclick: () => { p.matchUrlPatterns.splice(i, 1); changed(); } }))));
+  renderLook(p);
   renderStrip(p);
   renderInspector(p);
 }
 
-function estimateWidth(b) {
-  if (b.width) return b.width;
+function bindRange(id, value, fmt) {
+  const r = $(id), o = $(id + "-out");
+  r.value = value ?? r.defaultValue; o.textContent = fmt(value);
+  r.oninput = () => { o.textContent = fmt(Number(r.value)); };
+}
+function renderLook(p) {
+  const pct = (v) => (v ? `${Math.round(v * 100)}%` : `${Math.round((S.store.settings.widthScale || 1) * 100)}% (inherited)`);
+  const pt = (v) => (v ? `${v} pt` : S.store.settings.iconSize ? `${S.store.settings.iconSize} pt (inherited)` : "MTMR default");
+  bindRange("p-iconsize", p.iconSize ?? S.store.settings.iconSize ?? 15, () => pt(Number($("p-iconsize").value)));
+  $("p-iconsize-out").textContent = pt(p.iconSize);
+  bindRange("p-widthscale", p.widthScale ?? S.store.settings.widthScale ?? 1, () => pct(Number($("p-widthscale").value)));
+  $("p-widthscale-out").textContent = pct(p.widthScale);
+  $("p-iconcolor").value = (p.iconColor || S.store.settings.iconColor || "#ffffff").slice(0, 7);
+  const sel = $("p-theme"); if (!sel.options.length) for (const t of Object.keys(THEMES)) sel.append(el("option", { value: t, text: t }));
+  const notes = [];
+  if (p.source) notes.push(`Imported from ${p.source}.`);
+  $("source-note").textContent = notes.join(" ");
+  let fb = $("btn-make-fallback");
+  if (!fb) { fb = el("button", { id: "btn-make-fallback", class: "small ghost" }); $("look-card").querySelector(".look-row").append(fb); }
+  fb.textContent = p.fallback ? "This is the fallback" : "Make this the fallback";
+  fb.disabled = p.fallback;
+  fb.onclick = async () => {
+    if ((p.matchBundleIds.length || p.matchUrlPatterns.length) &&
+        !(await confirmDialog("Use as fallback?", "A fallback shows for every app that has no profile, so this profile's app and URL bindings will be removed.", "Make fallback"))) return;
+    for (const q of S.store.profiles) if (q !== p && q.fallback) q.fallback = false;
+    p.fallback = true; p.enabled = true; p.matchBundleIds = []; p.matchUrlPatterns = []; changed();
+  };
+}
+function applyTheme(p, name) {
+  const t = THEMES[name]; if (!t) return;
+  let i = 0;
+  for (const b of p.buttons) {
+    const color = t.cycle ? t.cycle[i++ % t.cycle.length] : t.color;
+    if (b.type === "button" || b.type === "scriptTitle") { b.color = color; b.bordered = t.bordered; }
+    else if (b.type === "mtmr" && CUSTOM_BUTTON_TYPES.has(b.item.type)) {
+      b.item = { ...b.item, bordered: t.bordered }; if (color) b.item.background = color; else delete b.item.background;
+    }
+  }
+  p.iconColor = t.iconColor; changed(); toast(`Theme "${name}" applied to ${p.name}`);
+}
+
+// ---- icon picker --------------------------------------------------------------
+function openIcons(cb) {
+  S.iconCb = cb; $("icon-search").value = ""; renderIcons(); $("dlg-icons").showModal(); $("icon-search").focus();
+}
+function renderIcons() {
+  const tabs = $("icon-tabs"); tabs.replaceChildren();
+  for (const t of ["SF Symbols", "Preset icons", "Emoji"]) tabs.append(el("button", { role: "tab", "aria-selected": String(S.iconTab === t), text: t,
+    onclick: () => { S.iconTab = t; renderIcons(); } }));
+  const q = $("icon-search").value.trim().toLowerCase();
+  const grid = $("icon-grid"); grid.replaceChildren();
+  const pick = async (icon) => { $("dlg-icons").close(); S.iconCb?.(icon); };
+  if (S.iconTab === "SF Symbols") {
+    for (const n of S.icons.sf.filter((n) => !q || n.includes(q)).slice(0, 400))
+      grid.append(el("button", { class: "icon-cell", title: n, onclick: () => pick({ kind: "sf", value: n }) },
+        el("img", { alt: "", src: `icons/sf/${n}.png` }), el("span", { text: n })));
+    if (q && !S.icons.sf.some((n) => n === q)) grid.append(el("button", { class: "icon-cell", title: "Use this SF Symbol name",
+      onclick: () => pick({ kind: "sf", value: q }) }, el("span", { text: "Use" }), el("span", { text: q })));
+  } else if (S.iconTab === "Preset icons") {
+    for (const e of S.icons.preset.filter((e) => !q || e.name.toLowerCase().includes(q) || e.presets.join(" ").toLowerCase().includes(q)).slice(0, 400))
+      grid.append(el("button", { class: "icon-cell", title: `${e.name} — from ${e.presets.join(", ")}`, onclick: async () => {
+        const blob = await (await fetch(`icons/${e.file}`)).blob();
+        const r = new FileReader(); r.onload = () => pick({ kind: "png", value: String(r.result).split(",")[1] }); r.readAsDataURL(blob);
+      } }, el("img", { alt: "", src: `icons/${e.file}` }), el("span", { text: e.name })));
+  } else {
+    const EMOJI = "▶️ ⏸ ⏯ ⏭ ⏮ 🔇 🔊 🎵 🎧 🎬 📺 🎮 🌐 🔍 ⭐️ ❤️ 🔥 ⚡️ ☀️ 🌙 ☁️ 🌧 ❄️ 🍅 ☕️ 🍺 🚀 🛠 🔧 🔒 🔑 📁 📄 📝 ✂️ 📋 📌 📎 🗑 💾 📷 🖨 💻 🖥 📱 ⌨️ 🖱 🔋 🔌 📡 📶 🕒 📅 ⏰ ✅ ❌ ⚠️ ❓ 💬 ✉️ 📞 👤 👥 🏠 🛒 💰 🎁 🐞 🧪 🧠 🎨 🌈".split(" ");
+    for (const e of EMOJI) grid.append(el("button", { class: "icon-cell", onclick: () => pick({ kind: "emoji", value: e }) }, el("span", { style: "font-size:22px", text: e })));
+  }
+  if (!grid.children.length) grid.append(el("p", { class: "muted", text: "No icons match." }));
+}
+
+// ---- preset library ---------------------------------------------------------
+async function openPresets() {
+  if (!S.presets) {
+    try { const r = await api("/api/presets"); S.presets = r.presets; $("preset-source").textContent = r.source; }
+    catch (e) { toast(e.message, true); return; }
+  }
+  renderPresets(); $("dlg-presets").showModal();
+}
+function renderPresets() {
+  const q = $("preset-search").value.trim().toLowerCase();
+  const grid = $("preset-grid"); grid.replaceChildren();
+  const list = S.presets.filter((p) => !q || [p.name, p.author, ...(p.types || [])].join(" ").toLowerCase().includes(q));
+  for (const p of list) {
+    const flags = [];
+    if (p.error) flags.push(el("span", { class: "flag risk", text: "broken JSON" }));
+    if (p.shell) flags.push(el("span", { class: "flag risk", text: `${p.shell} shell`, title: "Runs shell commands when tapped or on a timer" }));
+    if (p.appleScript) flags.push(el("span", { class: "flag", text: `${p.appleScript} AppleScript` }));
+    if (p.network?.length) flags.push(el("span", { class: "flag net", text: `network: ${p.network.join(", ")}` }));
+    if (p.apiKey) flags.push(el("span", { class: "flag net", text: "API key" }));
+    if (p.externalFiles) flags.push(el("span", { class: "flag", text: `${p.externalFiles} file refs` }));
+    for (const t of ["dock", "weather", "currency", "pomodoro", "music", "group", "swipe"]) if (p.types?.includes(t)) flags.push(el("span", { class: "flag", text: t }));
+    grid.append(el("div", { class: "preset" },
+      p.screenshot ? el("img", { class: "shot", alt: `${p.name} screenshot`, loading: "lazy", src: `presets/${p.screenshot.split("/").map(encodeURIComponent).join("/")}` })
+        : el("div", { class: "noshot", text: "no screenshot" }),
+      el("h4", { text: p.name }),
+      el("div", { class: "meta", text: p.error ? p.error : `${p.items} items · ${p.file}` }),
+      el("div", { class: "flags" }, ...flags),
+      p.error ? null : el("div", { class: "row" },
+        el("button", { class: "small", text: "Import as profile", onclick: () => importPreset(p, "new") }),
+        el("button", { class: "small ghost", text: "Use for all other apps", onclick: () => importPreset(p, "fallback") }))));
+  }
+  if (!list.length) grid.append(el("p", { class: "muted", text: "No presets match." }));
+}
+async function importPreset(p, mode) {
+  if (p.shell && !(await confirmDialog(`Import ${p.name}?`, `This preset runs ${p.shell} shell command(s) written by a third party. ` +
+      (mode === "fallback" ? "It will become active for every app without a profile after you press Apply now. " : "It is imported disabled. ") +
+      "Review its items (select a button → MTMR item JSON) before applying.", "Import"))) return;
+  try {
+    const r = await api("/api/presets/import", { method: "POST", body: { id: p.id, mode } });
+    S.store = r.store; S.sel = r.profileId; S.btn = null; $("dlg-presets").close(); render();
+    showWarnings(r.warnings, mode === "fallback" ? `Imported ${p.name} as the fallback. Press Apply now to use it.` : `Imported ${p.name} (disabled). Bind it to apps, enable it, then Apply.`);
+  } catch (e) { toast(e.message, true); }
+}
+function showWarnings(warnings, okText) {
+  toast(okText);
+  let ul = document.querySelector("#editor .warnlist");
+  ul?.remove();
+  if (warnings?.length) {
+    ul = el("ul", { class: "warnlist" }, ...warnings.slice(0, 15).map((w) => el("li", { text: w })));
+    $("profile-editor").prepend(ul);
+  }
+}
+
+// ---- global settings ----------------------------------------------------------
+function openSettings() {
+  const st = S.store.settings;
+  const save2 = () => { changed(); renderSettings(); };
+  const renderSettings = () => {
+    bindRange("g-iconsize", st.iconSize ?? 15, () => `${$("g-iconsize").value} pt`);
+    $("g-iconsize-out").textContent = st.iconSize ? `${st.iconSize} pt` : "MTMR default";
+    bindRange("g-widthscale", st.widthScale ?? 1, () => `${Math.round($("g-widthscale").value * 100)}%`);
+    $("g-widthscale-out").textContent = `${Math.round((st.widthScale ?? 1) * 100)}%`;
+    $("g-iconcolor").value = (st.iconColor || "#ffffff").slice(0, 7);
+  };
+  $("g-iconsize").onchange = () => { st.iconSize = Number($("g-iconsize").value); save2(); };
+  $("g-widthscale").onchange = () => { st.widthScale = Number($("g-widthscale").value); save2(); };
+  $("g-iconcolor").onchange = () => { st.iconColor = $("g-iconcolor").value; save2(); };
+  $("g-iconsize-clear").onclick = () => { st.iconSize = null; save2(); };
+  $("g-widthscale-clear").onclick = () => { st.widthScale = null; save2(); };
+  $("g-iconcolor-clear").onclick = () => { st.iconColor = null; save2(); };
+  renderSettings(); $("dlg-settings").showModal();
+}
+
+// effective value: button -> profile -> global settings
+function eff(b, p, key) {
+  for (const src of [b, p, S.store?.settings]) { const v = src?.[key]; if (v !== null && v !== undefined && v !== "") return v; }
+  return null;
+}
+function estimateWidth(b, p) {
+  const scale = eff({}, p, "widthScale") || 1;
+  let w = b.width;
+  if (b.type === "mtmr") w = typeof b.item.width === "number" ? b.item.width : null;
+  if (w) return Math.max(10, Math.round(w * scale));
+  if (b.type === "mtmr") return ({ volume: 180, brightness: 180, dock: 220, music: 160 })[b.item.type] || 54;
   if (b.type === "volume" || b.type === "brightness") return 180;
-  if (b.type === "widget") return ({ escape: 64, time: 70, music: 160, network: 80 })[b.widget] || 50;
+  if (b.type === "widget") return ({ escape: 64, time: 70, music: 160, network: 80, dock: 220, weather: 80, currency: 80, pomodoro: 80, upnext: 120 })[b.widget] || 50;
   const t = b.type === "button" ? titleOf(b) : "…";
-  return Math.max(44, 16 + 8 * t.length + (b.icon && b.icon.kind !== "emoji" ? 22 : 0));
+  const icon = b.icon && b.icon.kind !== "emoji" ? (eff(b, p, "iconSize") || 15) + 8 : 0;
+  return Math.max(44, 16 + 8 * t.length + icon);
 }
 function titleOf(b) { return b.icon?.kind === "emoji" ? b.icon.value + (b.label ? " " + b.label : "") : (b.label || ""); }
 
-function buttonFace(b) {
+function iconNode(icon, size, color) {
+  if (!icon) return null;
+  const style = `--icon:${size || 15}px`;
+  if (icon.kind === "png" || icon.base64) {
+    const v = icon.value || icon.base64;
+    return el("img", { class: "icon", alt: "", style, src: `data:image/png;base64,${v}` });
+  }
+  const name = icon.kind === "sf" ? icon.value : icon.systemName;
+  if (name && S.sfSet.has(name)) {
+    if (color && color.toLowerCase() !== "#ffffff") {
+      const px = `calc(${size || 15}px * var(--scale))`;
+      return el("span", { class: "ico", title: name, style: `display:inline-block;width:${px};height:${px};background:${color};` +
+        `-webkit-mask:url(icons/sf/${name}.png) center/contain no-repeat;mask:url(icons/sf/${name}.png) center/contain no-repeat` });
+    }
+    return el("img", { class: "icon", alt: name, title: name, style, src: `icons/sf/${name}.png` });
+  }
+  if (name) return el("span", { class: "ico", title: name, style: `font-size:${size || 15}px`, text: GLYPH[name] || "◻︎" });
+  return null;
+}
+function rawFace(b, p) {
+  const it = b.item; const kids = [];
+  const size = b.iconSize || eff({}, p, "iconSize");
+  if (it.image) kids.push(iconNode(it.image.base64 ? { base64: it.image.base64 } : it.image.systemName ? { systemName: it.image.systemName } : null, size));
+  if (it.type === "dock" || WIDGET_TEXT[it.type] && !CUSTOM_BUTTON_TYPES.has(it.type)) {
+    kids.push(el("span", { text: WIDGET_TEXT[it.type] || it.type }));
+  } else if (it.type === "timeButton") kids.push(el("span", { text: "12:34" }));
+  else if (typeof it.title === "string" && it.title) kids.push(el("span", { text: it.title }));
+  else if (!it.image) kids.push(el("span", { text: FRIENDLY[it.type] || it.type }));
+  return kids.filter(Boolean);
+}
+function buttonFace(b, p) {
   const kids = [];
-  if (b.type === "widget") kids.push(el("span", { text: WIDGET_TEXT[b.widget] || b.widget }));
-  else if (b.type === "volume") kids.push(el("span", { class: "ico", text: "🔊" }));
-  else if (b.type === "brightness") kids.push(el("span", { class: "ico", text: "☀" }));
+  const size = eff(b, p, "iconSize"); const color = eff(b, p, "iconColor");
+  if (b.type === "mtmr") return rawFace(b, p);
+  if (b.type === "widget") kids.push(el("span", { text: b.widget === "time" && b.params?.formatTemplate ? b.params.formatTemplate : WIDGET_TEXT[b.widget] || b.widget }));
+  else if (b.type === "volume" || b.type === "brightness") kids.push(b.icon ? iconNode(b.icon, size, color) : el("span", { class: "ico", text: b.type === "volume" ? "🔊" : "☀" }));
   else if (b.type === "scriptTitle") kids.push(el("span", { text: b.lang === "shell" ? "$ live…" : "⌥ live…" }));
   else {
-    if (b.icon?.kind === "sf") kids.push(el("span", { class: "ico", title: b.icon.value, text: GLYPH[b.icon.value] || "◻︎" }));
-    if (b.icon?.kind === "png") kids.push(el("img", { alt: "", src: `data:image/png;base64,${b.icon.value}` }));
+    if (b.icon && b.icon.kind !== "emoji") kids.push(iconNode(b.icon, size, color));
     const t = titleOf(b); if (t) kids.push(el("span", { text: t }));
   }
-  return kids;
+  return kids.filter(Boolean);
 }
 
 function renderStrip(p) {
@@ -250,15 +460,21 @@ function renderStrip(p) {
   const zones = { left: el("div", { class: "zone left" }), center: el("div", { class: "zone center" }), right: el("div", { class: "zone right" }) };
   let total = 0;
   p.buttons.forEach((b, i) => {
-    const w = estimateWidth(b); total += w + 6;
-    const node = el("div", { class: `tb ${b.type === "volume" || b.type === "brightness" ? "slider" : ""} ${b.type === "widget" ? "widget" : ""} ` +
-        `${b.bordered === false ? "borderless" : ""} ${S.btn === i ? "selected" : ""}`, draggable: "true", tabindex: "0",
+    const w = estimateWidth(b, p); total += w + 6;
+    const raw = b.type === "mtmr" ? b.item : null;
+    const kind = raw ? raw.type : b.type;
+    const slider = kind === "volume" || kind === "brightness";
+    const widget = b.type === "widget" || (raw && !CUSTOM_BUTTON_TYPES.has(kind) && !slider);
+    const bordered = raw ? raw.bordered !== false : b.bordered !== false;
+    const bg = raw ? (typeof raw.background === "string" ? (raw.background.startsWith("#") ? raw.background : "#" + raw.background) : null) : b.color;
+    const node = el("div", { class: `tb ${slider ? "slider" : ""} ${widget ? "widget" : ""} ` +
+        `${bordered ? "" : "borderless"} ${S.btn === i ? "selected" : ""}`, draggable: "true", tabindex: "0",
       role: "button", "aria-label": describe(b), title: describe(b),
-      style: `width:${w * scale}px;${b.color ? `background:${b.color}` : ""}`,
+      style: `width:${w * scale}px;${bg ? `background:${bg}` : ""}`,
       onclick: () => { S.btn = i; render(); },
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { S.btn = i; render(); e.preventDefault(); }
         if ((e.key === "Delete" || e.key === "Backspace") && e.target === node) { p.buttons.splice(i, 1); S.btn = null; changed(); } } },
-      buttonFace(b));
+      buttonFace(b, p));
     node.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-button", String(i)); node.classList.add("dragging"); });
     node.addEventListener("dragend", () => node.classList.remove("dragging"));
     node.addEventListener("dragover", (e) => { e.preventDefault(); node.classList.add("drop-before"); });
@@ -291,6 +507,7 @@ function addButton(p, b, index = p.buttons.length) {
   p.buttons.splice(index, 0, b); S.btn = index; changed();
 }
 function describe(b) {
+  if (b.type === "mtmr") return `${b.label || b.item.type} — MTMR ${b.item.type}`;
   const a = b.action || {};
   const what = { keyCombo: a.combo, media: `media: ${a.key}`, shell: "shell", appleScript: "AppleScript", openUrl: a.url, none: "no action" }[a.kind];
   if (b.type === "widget") return `widget: ${b.widget}`;
@@ -370,6 +587,79 @@ function keyName(e) {
   return CODE_KEYS[e.code] || null;
 }
 
+function sizeControls(b, p, upd, withColor) {
+  const out = [];
+  const inherited = eff({}, p, "iconSize");
+  const range = el("input", { type: "range", min: "8", max: "28", step: "1", value: b.iconSize ?? inherited ?? 15, "aria-label": "Icon size",
+    oninput: (e) => { outp.textContent = `${e.target.value} pt`; }, onchange: (e) => upd({ iconSize: Number(e.target.value) }) });
+  const outp = el("output", { text: b.iconSize ? `${b.iconSize} pt` : inherited ? `${inherited} pt (inherited)` : "MTMR default" });
+  out.push(...field("Icon size", el("div", { class: "row" }, range, outp,
+    b.iconSize ? el("button", { class: "small ghost", text: "inherit", onclick: () => upd({ iconSize: null }) }) : null)));
+  if (withColor) {
+    const ic = eff(b, p, "iconColor");
+    out.push(...field("Icon colour", el("div", { class: "row" },
+      el("input", { type: "color", value: (ic || "#ffffff").slice(0, 7), "aria-label": "SF Symbol colour", onchange: (e) => upd({ iconColor: e.target.value }) }),
+      b.iconColor ? el("button", { class: "small ghost", text: "inherit", onclick: () => upd({ iconColor: null }) }) : el("span", { class: "muted", text: ic ? "inherited" : "white" }),
+      el("span", { class: "hint", text: "SF Symbols only" }))));
+  }
+  return out;
+}
+function iconControls(b, p, upd) {
+  const kind = b.icon?.kind || "none";
+  return [...field("Icon", el("div", { class: "row" },
+    el("span", { class: "tb", style: "--scale:1;height:30px;min-width:40px;cursor:default" }, ...buttonFace({ ...b, label: "" }, p)),
+    el("button", { class: "small", text: "Choose…", onclick: () => openIcons((icon) => upd({ icon })) }),
+    select(kind, [["none", "None"], ["sf", "SF Symbol"], ["emoji", "Emoji"], ["png", "PNG file"]],
+      (k) => upd({ icon: k === "none" ? null : { kind: k, value: k === "sf" ? "star" : k === "emoji" ? "⭐️" : "" } })),
+    kind === "sf" ? input(b.icon.value, (v) => upd({ icon: { kind: "sf", value: v.trim() } }), { placeholder: "play.fill", "aria-label": "SF Symbol name", list: "sf-names" }) : null,
+    kind === "emoji" ? input(b.icon.value, (v) => upd({ icon: { kind: "emoji", value: v.trim() } }), { maxlength: "8", "aria-label": "Emoji" }) : null,
+    kind === "png" ? el("input", { type: "file", accept: "image/png", "aria-label": "PNG file", onchange: (e) => readPng(e.target.files[0], (v) => upd({ icon: { kind: "png", value: v } })) }) : null)),
+    ...(kind !== "none" && kind !== "emoji" ? sizeControls(b, p, upd, kind === "sf") : [])];
+}
+function widgetParamControls(b, upd) {
+  const spec = S.palette?.widgetParams?.[b.widget]; if (!spec) return [];
+  const params = { ...(b.params || {}) };
+  const set = (k, v) => { if (v === "" || v === null || Number.isNaN(v)) delete params[k]; else params[k] = v; upd({ params: { ...params } }); };
+  const out = [el("h4", { class: "full", text: "Widget settings" })];
+  for (const [k, def] of Object.entries(spec)) {
+    const [kind, a, bb] = def; const v = params[k];
+    let ctl;
+    if (kind === "bool") ctl = el("input", { type: "checkbox", checked: !!v, onchange: (e) => set(k, e.target.checked) });
+    else if (kind === "enum") ctl = select(v ?? "", [["", "default"], ...a.map((x) => [x, x])], (x) => set(k, x));
+    else if (kind === "num") ctl = input(v ?? "", (x) => set(k, x === "" ? "" : Number(x)), { type: "number", min: String(a), max: String(bb), placeholder: "default" });
+    else ctl = input(v ?? "", (x) => set(k, x.trim()), { placeholder: k === "formatTemplate" ? "HH:mm" : k === "filter" ? "regex on app names" : "default" });
+    out.push(...field(k, ctl));
+  }
+  if (b.widget === "weather") out.push(el("p", { class: "hint full", text: "MTMR ships a shared OpenWeatherMap key; add your own api_key if it is rate-limited." }));
+  if (["weather", "yandexWeather", "currency"].includes(b.widget)) out.push(el("p", { class: "warnline full", text: "This widget makes network requests from MTMR." }));
+  return out;
+}
+function rawControls(b, p, upd) {
+  const it = b.item;
+  const updItem = (patch) => { const n = { ...b.item, ...patch }; for (const k of Object.keys(n)) if (n[k] === null) delete n[k]; upd({ item: n }); };
+  const out = [el("p", { class: "hint full", text: "An MTMR item kept exactly as written (from a preset or your own items.json). Common settings below; edit the JSON for everything else." })];
+  out.push(...field("Name", input(b.label, (v) => upd({ label: v }), { maxlength: "40" })));
+  if ("title" in it || it.type === "staticButton") out.push(...field("Title", input(it.title ?? "", (v) => updItem({ title: v }))));
+  out.push(...field("Width (pt)", input(it.width ?? "", (v) => updItem({ width: v === "" ? null : Number(v) }), { type: "number", min: "10", max: "1000", placeholder: "auto" })));
+  out.push(...field("Position", select(it.align || "center", [["left", "Left (pinned)"], ["center", "Center (scrolls)"], ["right", "Right (pinned)"]], (v) => { updItem({ align: v }); b.align = v; })));
+  if (CUSTOM_BUTTON_TYPES.has(it.type)) {
+    out.push(...field("Colour", el("div", { class: "row" },
+      el("input", { type: "color", value: (typeof it.background === "string" ? "#" + it.background.replace("#", "") : "#3a3a3c").slice(0, 7), onchange: (e) => updItem({ background: e.target.value }) }),
+      it.background ? el("button", { class: "small ghost", text: "Default", onclick: () => updItem({ background: null }) }) : null,
+      el("label", { class: "switch" }, el("input", { type: "checkbox", checked: it.bordered !== false, onchange: (e) => updItem({ bordered: e.target.checked }) }), el("span", { text: "Bordered" })))));
+  }
+  out.push(...field("Image", el("div", { class: "row" },
+    el("button", { class: "small", text: it.image ? "Replace…" : "Add…", onclick: () => openIcons(async (icon) => {
+      if (icon.kind === "sf") updItem({ image: { systemName: icon.value } }); else updItem({ image: { base64: icon.value } }); }) }),
+    it.image ? el("button", { class: "small ghost", text: "Remove", onclick: () => updItem({ image: null }) }) : null)));
+  if (it.image) out.push(...sizeControls(b, p, upd, !!it.image.systemName));
+  const ta = el("textarea", { class: "raw-json", spellcheck: "false" }); ta.value = JSON.stringify(it, null, 2);
+  out.push(el("label", { class: "full", text: "MTMR item JSON (matchAppId is added by TouchFlex; one you set here is combined with the profile's app match)" }),
+    el("div", { class: "full" }, ta, el("div", { class: "row" }, el("button", { class: "small", text: "Save JSON", onclick: () => {
+      try { const v = JSON.parse(ta.value); if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("must be one object"); upd({ item: v }); }
+      catch (e) { toast(`Invalid JSON: ${e.message}`, true); } } }))));
+  return out;
+}
 function renderInspector(p) {
   const box = $("inspector"); box.replaceChildren();
   const b = p.buttons[S.btn];
@@ -377,35 +667,38 @@ function renderInspector(p) {
   if (!b) { box.append(el("p", { class: "muted", text: "Select a button in the strip, or add one from the palette." })); return; }
   const upd = (patch) => { Object.assign(b, patch); changed(); };
   const f = el("div", { class: "form" });
-  f.append(...field("Type", el("span", { text: b.type === "widget" ? `widget · ${b.widget}` : b.type })));
-  if (b.type === "widget") {
-    f.append(...field("Widget", select(b.widget, Object.entries(S.palette?.widgets || {}).map(([k, v]) => [k, `${k} — ${v}`]), (v) => upd({ widget: v }))));
-  }
-  if (b.type === "button" || b.type === "scriptTitle") {
-    f.append(...field("Label", input(b.label, (v) => upd({ label: v }), { maxlength: "40" })));
-    const kind = b.icon?.kind || "none";
-    f.append(...field("Icon", el("div", { class: "row" },
-      select(kind, [["none", "None"], ["sf", "SF Symbol"], ["emoji", "Emoji"], ["png", "PNG image"]],
-        (k) => upd({ icon: k === "none" ? null : { kind: k, value: k === "sf" ? "star" : k === "emoji" ? "⭐️" : "" } })),
-      kind === "sf" ? input(b.icon.value, (v) => upd({ icon: { kind: "sf", value: v.trim() } }), { placeholder: "play.fill", "aria-label": "SF Symbol name" }) : null,
-      kind === "emoji" ? input(b.icon.value, (v) => upd({ icon: { kind: "emoji", value: v.trim() } }), { maxlength: "8", "aria-label": "Emoji" }) : null,
-      kind === "png" ? el("input", { type: "file", accept: "image/png", "aria-label": "PNG file", onchange: (e) => readPng(e.target.files[0], (v) => upd({ icon: { kind: "png", value: v } })) }) : null)));
-    f.append(...field("Colour", el("div", { class: "row" },
-      el("input", { type: "color", value: (b.color || "#3a3a3c").slice(0, 7), "aria-label": "Background colour", onchange: (e) => upd({ color: e.target.value }) }),
-      b.color ? el("button", { class: "small ghost", text: "Default", onclick: () => upd({ color: null }) }) : null,
-      el("label", { class: "switch" }, el("input", { type: "checkbox", checked: b.bordered !== false, onchange: (e) => upd({ bordered: e.target.checked }) }), el("span", { text: "Bordered" })))));
-  }
-  if (b.type === "scriptTitle") {
-    f.append(...field("Script", select(b.lang, [["appleScript", "AppleScript"], ["shell", "Shell (bash -c)"]], (v) => upd({ lang: v }))));
-    const ta = el("textarea", { spellcheck: "false", onchange: (e) => upd({ source: e.target.value }) }); ta.value = b.source || "";
-    f.append(el("label", { class: "full", text: "Its output becomes the button title, refreshed every N seconds." }), el("div", { class: "full" }, ta));
-    f.append(...field("Refresh (s)", input(b.refreshInterval, (v) => upd({ refreshInterval: Number(v) }), { type: "number", min: "0.5", step: "0.5" })));
-  }
-  f.append(...field("Width (pt)", input(b.width ?? "", (v) => upd({ width: v === "" ? null : Number(v) }), { type: "number", min: "10", max: "1000", placeholder: "auto" })));
-  f.append(...field("Position", select(b.align || "center", [["left", "Left (pinned)"], ["center", "Center (scrolls)"], ["right", "Right (pinned)"]], (v) => upd({ align: v }))));
-  if (b.type === "button" || b.type === "scriptTitle") {
-    f.append(el("h4", { class: "full", text: "On tap" }), ...actionEditor(b.action || { kind: "none" }, (a) => upd({ action: a })));
-    f.append(el("h4", { class: "full", text: "On long press" }), ...actionEditor(b.longAction || { kind: "none" }, (a) => upd({ longAction: a })));
+  f.append(...field("Type", el("span", { text: b.type === "widget" ? `widget · ${b.widget}` : b.type === "mtmr" ? `MTMR item · ${b.item.type}` : b.type })));
+  if (b.type === "mtmr") {
+    f.append(...rawControls(b, p, upd));
+  } else {
+    if (b.type === "widget") {
+      f.append(...field("Widget", select(b.widget, Object.entries(S.palette?.widgets || {}).map(([k, v]) => [k, `${k} — ${v}`]),
+        (v) => upd({ widget: v, params: { ...(S.palette?.widgetDefaults?.[v] || {}) } }))));
+    }
+    if (b.type === "button" || b.type === "scriptTitle") {
+      f.append(...field("Label", input(b.label, (v) => upd({ label: v }), { maxlength: "40" })));
+      f.append(...iconControls(b, p, upd));
+      f.append(...field("Colour", el("div", { class: "row" },
+        el("input", { type: "color", value: (b.color || "#3a3a3c").slice(0, 7), "aria-label": "Background colour", onchange: (e) => upd({ color: e.target.value }) }),
+        b.color ? el("button", { class: "small ghost", text: "Default", onclick: () => upd({ color: null }) }) : null,
+        el("label", { class: "switch" }, el("input", { type: "checkbox", checked: b.bordered !== false, onchange: (e) => upd({ bordered: e.target.checked }) }), el("span", { text: "Bordered" })))));
+    }
+    if (b.type === "volume" || b.type === "brightness") {
+      f.append(el("p", { class: "hint full", text: "The icon becomes the slider knob." }), ...iconControls(b, p, upd));
+    }
+    if (b.type === "scriptTitle") {
+      f.append(...field("Script", select(b.lang, [["appleScript", "AppleScript"], ["shell", "Shell (bash -c)"]], (v) => upd({ lang: v }))));
+      const ta = el("textarea", { spellcheck: "false", onchange: (e) => upd({ source: e.target.value }) }); ta.value = b.source || "";
+      f.append(el("label", { class: "full", text: "Its output becomes the button title, refreshed every N seconds." }), el("div", { class: "full" }, ta));
+      f.append(...field("Refresh (s)", input(b.refreshInterval, (v) => upd({ refreshInterval: Number(v) }), { type: "number", min: "0.5", step: "0.5" })));
+    }
+    f.append(...field("Width (pt)", input(b.width ?? "", (v) => upd({ width: v === "" ? null : Number(v) }), { type: "number", min: "10", max: "1000", placeholder: "auto" })));
+    f.append(...field("Position", select(b.align || "center", [["left", "Left (pinned)"], ["center", "Center (scrolls)"], ["right", "Right (pinned)"]], (v) => upd({ align: v }))));
+    if (b.type === "widget") f.append(...widgetParamControls(b, upd));
+    if (b.type === "button" || b.type === "scriptTitle") {
+      f.append(el("h4", { class: "full", text: "On tap" }), ...actionEditor(b.action || { kind: "none" }, (a) => upd({ action: a })));
+      f.append(el("h4", { class: "full", text: "On long press" }), ...actionEditor(b.longAction || { kind: "none" }, (a) => upd({ longAction: a })));
+    }
   }
   f.append(el("div", { class: "full row" },
     el("button", { class: "small", text: "Duplicate", onclick: () => addButton(p, b, S.btn + 1) }),
@@ -517,18 +810,47 @@ function wire() {
     catch (e) { toast(e.message, true); }
   };
   window.addEventListener("resize", () => { const p = profile(); if (p) renderStrip(p); });
+  $("btn-presets").onclick = openPresets;
+  $("preset-search").addEventListener("input", renderPresets);
+  $("icon-search").addEventListener("input", renderIcons);
+  $("btn-settings").onclick = openSettings;
+  $("p-iconsize").onchange = () => { profile().iconSize = Number($("p-iconsize").value); changed(); };
+  $("p-widthscale").onchange = () => { profile().widthScale = Number($("p-widthscale").value); changed(); };
+  $("p-iconcolor").onchange = () => { profile().iconColor = $("p-iconcolor").value; changed(); };
+  $("p-iconsize-clear").onclick = () => { profile().iconSize = null; changed(); };
+  $("p-widthscale-clear").onclick = () => { profile().widthScale = null; changed(); };
+  $("p-iconcolor-clear").onclick = () => { profile().iconColor = null; changed(); };
+  $("btn-apply-theme").onclick = () => applyTheme(profile(), $("p-theme").value);
+  $("btn-reimport-mine").onclick = async () => {
+    if (!(await confirmDialog("Re-import your MTMR setup?", "Rebuilds the \"My MTMR setup\" profile from the items.json you had before TouchFlex (the backup), replacing that profile's buttons.", "Re-import"))) return;
+    try { const r = await api("/api/import-current-mtmr", { method: "POST", body: { confirm: true } });
+      S.store = r.store; S.sel = r.profileId; S.btn = null; render(); showWarnings(r.warnings, "Your MTMR setup was re-imported"); }
+    catch (e) { toast(e.message, true); }
+  };
 }
 
 async function main() {
   wire();
   try {
     S.palette = await api("/api/palette");
-    PALETTE.Widgets = Object.entries(S.palette.widgets).map(([k, v]) => [v, { type: "widget", widget: k, align: k === "escape" ? "left" : "center" }]);
+    PALETTE.Widgets = Object.entries(S.palette.widgets).map(([k, v]) => [v, { type: "widget", widget: k, align: k === "escape" ? "left" : "center",
+      params: { ...(S.palette.widgetDefaults[k] || {}) }, ...(k === "dock" ? { width: 220 } : {}) }]);
+    try {
+      S.icons = await (await fetch("icons/index.json")).json(); S.sfSet = new Set(S.icons.sf);
+      const dl = el("datalist", { id: "sf-names" }, ...S.icons.sf.map((n) => el("option", { value: n })));
+      document.body.append(dl);
+    } catch { /* icon library not built */ }
     renderPalette();
     await refresh();
     loadApps();
     setInterval(async () => { // live status (frontmost app, overrides) without clobbering edits
-      try { const st = await api("/api/state"); S.status = st.status; S.overrides = st.overrides; S.watch = st.watch; S.state = st.state; S.lastError = st.lastError; renderHeader(); renderList(); } catch { /* server gone */ }
+      try {
+        const st = await api("/api/state");
+        const sig = JSON.stringify([st.status, st.overrides, st.watch, st.state, st.lastError]);
+        if (sig === S.pollSig) return;          // nothing changed: keep DOM (and focus) intact
+        S.pollSig = sig; S.status = st.status; S.overrides = st.overrides; S.watch = st.watch; S.state = st.state; S.lastError = st.lastError;
+        renderHeader(); renderList();
+      } catch { /* server gone */ }
     }, 3000);
   } catch (e) { toast(`Cannot reach the TouchFlex server: ${e.message}`, true); }
 }

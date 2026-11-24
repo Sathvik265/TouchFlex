@@ -88,6 +88,61 @@ Uninstall: `scripts/uninstall.sh`. It asks before restoring the original `items.
 
 TouchFlex never asks for Accessibility itself, and the watcher only *reads* the tab URL. Safari's "Allow JavaScript from Apple Events" is **not** needed. To reset a denied prompt: System Settings → Privacy & Security → Automation.
 
+## Your current MTMR setup is the default
+
+On first run, TouchFlex turns the `items.json` you already have into a profile called **My MTMR setup** and makes it the **fallback**. Every app without its own profile keeps showing exactly what you have today: esc, the close-MTMR logo button, the dock, your custom AppleScript button, the clock, battery, and the brightness and volume controls.
+
+Your items are kept verbatim as raw MTMR items, so nothing is translated or lost. TouchFlex's generic fallback is still there, but disabled.
+
+After the first Apply, the source is `~/.touchflex/backup/original-items.json`, because MTMR's `items.json` then holds TouchFlex's output. To rebuild the profile from that backup, use *More → Re-import my MTMR setup*.
+
+## Preset library, icons, logos, widgets, themes
+
+- **Presets.** All of [Toxblh/MTMR-presets](https://github.com/Toxblh/MTMR-presets) is vendored in `presets/`: 80 files from 70+ authors, public domain (Unlicense; commit in `presets/UPSTREAM_COMMIT`).
+  - The **Presets** button opens a gallery with screenshots and flags for shell commands, AppleScript, network widgets, API keys and external files.
+  - **Import as profile** adds a preset as a *disabled* profile, so you can review third-party scripts before binding it to apps. **Use for all other apps** makes it the fallback instead.
+  - 78 of the 80 import cleanly. Two contain invalid JSON (`Alister_cutomtoolbar`, `lnugraha`) and are shown as broken.
+  - Import fixes:
+    - Image paths that point at the author's disk (e.g. `~/Pictures/mtmr/esc.png`) are found in the preset folder and embedded.
+    - Text scripts are inlined.
+    - Items with misspelled or empty types are dropped, and a warning lists each one.
+- **Icons and logos.**
+  - `web/icons/` holds 132 icons and logos extracted from the presets (app logos, Apple logo, system glyphs).
+  - It also holds previews of 235 SF Symbols.
+  - Plus an emoji set.
+  - Rebuild it with `python3 tools/build_icon_library.py`.
+- **Widgets.** Every MTMR widget is now a first-class item with its own settings:
+  - dock (auto-resize, app filter)
+  - clock (format, time zone, locale)
+  - weather and Yandex weather
+  - currency
+  - pomodoro
+  - next calendar events (`upnext`)
+  - CPU, network (units), now playing, battery
+  - Do Not Disturb, dark mode, Night Shift, input source, sleep, delete
+  - volume/brightness sliders, which can take a custom knob icon
+
+  Anything else, such as groups and swipe gestures, works as a raw MTMR item with a JSON editor.
+- **Themes.** The profile's *Look* card applies a colour theme to every button: MTMR default, Borderless, Graphite, Ocean, Sunset, Forest, Rose, Neon, Mono light, Rainbow. A theme sets background colour, border and SF icon colour.
+
+## Sizes
+
+MTMR has no icon-size key. It draws images at their own size and SF Symbols at a fixed 15 pt. TouchFlex therefore re-renders the icon itself:
+
+- **SF Symbols** are drawn to PNG at the chosen point size and colour, with AppKit via `osascript`.
+- **Images** are resampled with `sips`.
+
+Both come out at 2× pixels and 144 dpi, so they stay sharp on the Touch Bar. Results are cached in `~/.touchflex/cache/icons`.
+
+| Setting | Where | Effect |
+|---|---|---|
+| Icon size (8–28 pt) | *More → Global sizes & colours*, a profile's *Look* card, or one button | Re-renders SF Symbols, PNGs and preset images |
+| Width scale (50–200 %) | global or per profile | Multiplies every item's width: buttons, dock, sliders, widgets |
+| Icon colour | global, profile or button | Colour of SF Symbols (only when a size or colour is set) |
+| Width (pt) | per button/widget | Exact width before scaling |
+
+Each level inherits from the one above: button → profile → global. Leave a setting empty to keep MTMR's native behaviour.
+
 ## Profiles (`~/.touchflex/profiles.json`)
 
 ```jsonc
@@ -153,6 +208,11 @@ Note on your brief: it suggested ⇧⌘] for next tab in Chrome/Brave. Google's 
 - **MTMR's own Customizer** (0.28) edits the same file. Saving there gets overwritten by TouchFlex's next apply. Use one or the other.
 - **The preview strip is approximate:** widths are estimated, and SF Symbols are drawn as similar Unicode glyphs because browsers can't render SF Symbols.
 - Firefox and Arc are not supported for URL profiles (no AppleScript tab URL). App-level profiles work for any app.
+- **Text size and text colour can't be changed.** MTMR has no font or title-colour setting (one preset's `fontSize` key is ignored by MTMR). Height is fixed at the Touch Bar's 30 pt.
+- **A resized or recoloured SF Symbol becomes a fixed-colour PNG.** It no longer follows the system's template tint. Leave size and colour unset to keep the native symbol.
+- **Preset scripts are third-party code.** Some presets call tools you may not have (e.g. `blueutil`, `/Users/Shared/MTMR/spotify.scpt`). The import warnings list them, and those buttons do nothing until the tool exists.
+- **Weather, Yandex weather and currency widgets make network requests from MTMR,** not from TouchFlex.
+- **Logos in the icon library come from the public-domain presets.** The brands they depict (Apple, Spotify…) are their owners' trademarks; fine for personal use on your own Touch Bar.
 
 ## Manual Touch Bar checklist (things only you can verify on the Mac)
 
@@ -167,14 +227,19 @@ Note on your brief: it suggested ⇧⌘] for next tab in Chrome/Brave. Google's 
 9. Volume and brightness sliders move the system volume and brightness.
 10. Edit a button in the UI and press **Apply now**: the change should appear without restarting MTMR. Press Apply again: the result should say "Already up to date" and the bar shouldn't flicker.
 11. *More → Restore original MTMR config*: your old layout should come back, and TouchFlex shows "paused" until the next Apply.
-12. Log out and back in: `http://127.0.0.1:8765` should be up again, and the agent log at `~/.touchflex/logs/agent.log` should show no errors.
+12. With an app that has no profile in front (e.g. Mail), the bar should look exactly like your current MTMR setup.
+13. Set *Look → Icon size* to 22 on "My MTMR setup", then Apply. Its icons should grow, and Width 80% should tighten the layout. Reset both to inherit.
+14. Presets → import one (e.g. *minimalistic*), bind it to an app, enable it, Apply. It should appear for that app only.
+15. Log out and back in: `http://127.0.0.1:8765` should be up again, and the agent log at `~/.touchflex/logs/agent.log` should show no errors.
 
 ## Repo layout
 
 ```
-touchflex/        Python package: schema, compiler, mtmr (validate/write/backup), engine (URL watcher), server, macos helpers
-web/              UI (index.html, app.js, style.css). No build step, no external requests
+touchflex/        Python package: schema, compiler, mtmr (validate/write/backup), engine (URL watcher), server,
+                  presets (library import), icons + render_sf.js (icon sizing), lenient_json, macos helpers
+web/              UI (index.html, app.js, style.css) + icons/ library. No build step, no external requests
+presets/          vendored Toxblh/MTMR-presets (public domain)
 scripts/          install.sh, uninstall.sh, run_tests.sh
-tools/            build-mtmr-validator.sh + mtmr-parse harness (MTMR's real parser)
-tests/            unit, writer (kqueue), API/security and watcher tests
+tools/            build-mtmr-validator.sh + mtmr-parse harness (MTMR's real parser), build_icon_library.py
+tests/            unit, writer (kqueue), API/security, watcher, presets and icon-size tests (81)
 ```

@@ -24,11 +24,11 @@ class SchemaTest(unittest.TestCase):
         self.assertTrue(any(fragment in p for p in cm.exception.problems), cm.exception.problems)
 
     def test_defaults_are_valid(self):
-        st = normalize_store(defaults.default_store())
+        st = normalize_store(defaults.default_store(include_mine=False))
         self.assertEqual(sum(p["fallback"] for p in st["profiles"]), 1)
 
     def test_normalisation_is_idempotent(self):
-        st = normalize_store(defaults.default_store())
+        st = normalize_store(defaults.default_store(include_mine=False))
         self.assertEqual(normalize_store(copy.deepcopy(st)), st)
 
     def test_rejects_bad_ids_and_names(self):
@@ -85,7 +85,7 @@ class SchemaTest(unittest.TestCase):
         self.bad(b(align="middle"), "left, center or right")
         self.bad(b(label="x" * 41), "longer than 40")
         self.bad(base(buttons=[{"type": "button", "label": ""}]), "needs a label or an icon")
-        self.bad(base(buttons=[{"type": "widget", "widget": "weather"}]), "unknown widget")
+        self.bad(base(buttons=[{"type": "widget", "widget": "notawidget"}]), "unknown widget")
         self.bad(base(buttons=[{"type": "nope"}]), "unknown type")
         self.bad(base(buttons=[{"type": "scriptTitle", "source": "x", "refreshInterval": 0}]), "refreshInterval")
 

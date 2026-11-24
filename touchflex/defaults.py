@@ -97,7 +97,7 @@ def browser_buttons(next_tab, prev_tab, copy_script):
     ]
 
 
-def default_store():
+def default_store(include_mine=True):
     profiles = [
         {
             "id": "youtube-web", "name": "YouTube (in a browser)",
@@ -270,9 +270,53 @@ def default_store():
             ],
         },
     ]
+    mine, _ = current_mtmr_profile() if include_mine else (None, [])
+    if mine:
+        # Your own MTMR layout is the default for every app without a profile;
+        # TouchFlex's generic fallback is kept, disabled, for reference.
+        for p in profiles:
+            if p["id"] == "global":
+                p["enabled"] = False
+                p["name"] = "TouchFlex basic fallback"
+        profiles.insert(len(profiles) - 1, mine)
     for p in profiles:
         p.setdefault("enabled", True)
         p.setdefault("fallback", False)
         for i, b in enumerate(p["buttons"]):
             b.setdefault("id", f"b{i + 1}")
-    return {"version": 1, "settings": {"urlPollSeconds": 1.0}, "profiles": copy.deepcopy(profiles)}
+    return {"version": 1, "settings": {"urlPollSeconds": 1.0, "iconSize": None, "widthScale": None, "iconColor": None},
+            "profiles": copy.deepcopy(profiles)}
+
+
+MY_PROFILE_ID = "my-mtmr"
+
+
+def current_mtmr_profile():
+    """Your MTMR configuration from before TouchFlex as a fallback profile.
+
+    Uses ~/.touchflex/backup/original-items.json when it exists (after the
+    first apply, items.json holds TouchFlex's compiled output), otherwise
+    MTMR's live items.json (TouchFlex always backs up before its first
+    write, so a missing backup means items.json is still yours).
+    Returns (profile or None, warnings)."""
+    import os
+    from . import lenient_json
+    from .mtmr import original_backup_path
+    from .paths import items_path
+    from .presets import items_json_to_profile
+    for path in (original_backup_path(), items_path()):
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                items = lenient_json.loads(f.read())
+        except (OSError, ValueError):
+            return None, [f"could not parse {path}"]
+        if not isinstance(items, list) or not items:
+            return None, [f"{path} has no items"]
+        prof, warnings = items_json_to_profile(
+            items, MY_PROFILE_ID, "My MTMR setup", base_dir=os.path.dirname(items_path()))
+        prof["fallback"] = True
+        prof["source"] = path
+        return (prof if prof["buttons"] else None), warnings
+    return None, []
