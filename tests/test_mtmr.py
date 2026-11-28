@@ -147,3 +147,23 @@ class OldMtmrTest(SandboxTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS only")
+class OriginalFollowsUserEditsTest(SandboxTest):
+    def test_edit_while_touchflex_quit_becomes_new_original(self):
+        self.write_original('[{"type": "escape"}]')
+        mtmr.write_items(compiled())                   # TouchFlex active
+        mtmr.restore_original()                        # TouchFlex quit
+        self.assertEqual(rb(self.items), b'[{"type": "escape"}]')
+        wb(self.items, b'[{"type": "dock"}]')          # you edit MTMR's config while TouchFlex is quit
+        mtmr.write_items(compiled())                   # TouchFlex starts again
+        self.assertEqual(rb(mtmr.original_backup_path()), b'[{"type": "dock"}]')
+        mtmr.restore_original()                        # quit again -> your edit comes back
+        self.assertEqual(rb(self.items), b'[{"type": "dock"}]')
+
+    def test_touchflex_output_never_becomes_the_original(self):
+        self.write_original('[{"type": "escape"}]')
+        mtmr.write_items(compiled())
+        mtmr.write_items(compiler.dumps([{"type": "escape", "matchAppId": "^"}]))
+        self.assertEqual(rb(mtmr.original_backup_path()), b'[{"type": "escape"}]')

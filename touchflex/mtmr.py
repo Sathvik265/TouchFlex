@@ -275,16 +275,47 @@ def original_backup_path():
     return os.path.join(backup_dir(), "original-items.json")
 
 
+def _sha(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def _last_written_path():
+    return os.path.join(backup_dir(), "last-written.sha256")
+
+
 def ensure_original_backup():
-    """Copy the user's items.json once, before TouchFlex ever writes it."""
+    """Keep ~/.touchflex/backup/original-items.json = your plain MTMR config.
+
+    Saved before TouchFlex first writes items.json. Later, if items.json holds
+    something TouchFlex did not write (you edited MTMR's config while
+    TouchFlex was quit, or used MTMR's own Customizer), that becomes the new
+    original, so quitting TouchFlex restores *that* and nothing is lost."""
     os.makedirs(backup_dir(), mode=0o700, exist_ok=True)
     dst = original_backup_path()
     src = items_path()
-    if os.path.exists(dst) or not os.path.exists(src):
+    if not os.path.exists(src):
         return False
+    with open(src, "rb") as f:
+        current = f.read()
+    if os.path.exists(dst):
+        try:
+            with open(_last_written_path()) as f:
+                last = f.read().strip()
+        except OSError:
+            last = None
+        with open(dst, "rb") as f:
+            orig = f.read()
+        if last is None or _sha(current) in (last, _sha(orig)):
+            return False
     shutil.copy2(src, dst)
     os.chmod(dst, 0o600)
     return True
+
+
+def _remember_written(data):
+    with open(_last_written_path(), "w") as f:
+        f.write(_sha(data))
 
 
 def _write_in_place(path, data):
@@ -356,6 +387,7 @@ def write_items(data, *, check_icu=True, check_version=True):
         with open(prev, "wb") as f:
             f.write(current)
     _write_in_place(path, data)
+    _remember_written(data)
     with open(path, "rb") as f:
         if f.read() != data:
             # Extremely unlikely; put the previous bytes back.
@@ -373,4 +405,5 @@ def restore_original():
     with open(src, "rb") as f:
         data = f.read()
     _write_in_place(items_path(), data)
+    _remember_written(data)  # the restored file is the original, not a user edit
     return {"restored": True, "path": items_path()}

@@ -44,7 +44,30 @@ URL watcher (only for browsers, only if a profile has URL patterns):
 | Common params | `width`, `image` (`base64`/`filePath`/`inline`/**`systemName`** = SF Symbol, 0.28), `align` (left/center/right), `bordered`, `background` (hex), `title`, `matchAppId` | `GeneralParameters` |
 | Native plugins | MTMR has no plugin API. "Plugins" are just the built-in item types above. | — |
 
-## Install
+## Install: TouchFlex.app (recommended)
+
+```bash
+tools/build_app.sh --install   # builds dist/TouchFlex.app, copies it to /Applications
+```
+
+TouchFlex.app is a menu-bar app (icon: three segments). It bundles the engine and
+uses your `python3` (path recorded at build time), so no LaunchAgent is installed.
+
+* **Launch:** starts the engine on 127.0.0.1:8765 and applies your profiles to MTMR.
+  The editor opens in its own window the first time (menu: *Open Editor*).
+* **Pause:** puts your plain MTMR `items.json` back without quitting; *Resume* re-applies.
+* **Quit TouchFlex (⌘Q, `kill`, logout):** restores your plain MTMR config and stops the
+  engine, so only normal MTMR is left running. Edits you make to `items.json` while
+  TouchFlex is quit are kept and become the new "original".
+* If the app crashes (no clean quit) the TouchFlex layout stays in MTMR; run
+  `python3 -m touchflex restore` or open and quit the app.
+* If an engine is already running on port 8765 (e.g. `python3 -m touchflex serve` in a
+  terminal), the app uses it instead of starting its own; stop the terminal one first.
+* Automation prompts now name **TouchFlex** (e.g. "TouchFlex wants to control Brave Browser").
+* Logs: `~/.touchflex/logs/app.log` (menu: *Show Log*). To start at login, add
+  TouchFlex in System Settings → General → Login Items.
+
+## Install (CLI / LaunchAgent)
 
 ```bash
 cd touchflex
