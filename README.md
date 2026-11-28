@@ -50,7 +50,7 @@ URL watcher (only for browsers, only if a profile has URL patterns):
 tools/build_app.sh --install   # builds dist/TouchFlex.app, copies it to /Applications
 ```
 
-TouchFlex.app is a menu-bar app (icon: three segments). It bundles the engine and
+TouchFlex.app lives only in the menu bar (icon: three segments), with no Dock icon, even while the editor window is open. It bundles the engine and
 uses your `python3` (path recorded at build time), so no LaunchAgent is installed.
 
 * **Launch:** starts the engine on 127.0.0.1:8765 and applies your profiles to MTMR.
