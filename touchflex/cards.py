@@ -89,7 +89,7 @@ def spotify_script():
 tell application id "{APP_IDS["spotify"]}"
   if player state is stopped then return "stopped"
   set t to current track
-  return (player state as text) & tab & (name of t) & tab & (artist of t) & tab & (album of t) & tab & ((duration of t) as text) & tab & ((player position) as text) & tab & (artwork url of t) & tab & (id of t)
+  return (player state as text) & (ASCII character 9) & (name of t) & (ASCII character 9) & (artist of t) & (ASCII character 9) & (album of t) & (ASCII character 9) & ((duration of t) as text) & (ASCII character 9) & ((player position) as text) & (ASCII character 9) & (artwork url of t) & (ASCII character 9) & (id of t)
 end tell'''
 
 
@@ -102,7 +102,7 @@ tell application id "{APP_IDS["music"]}"
   try
     set fav to favorited of t
   end try
-  return (player state as text) & tab & (name of t) & tab & (artist of t) & tab & (album of t) & tab & ((duration of t) as text) & tab & ((player position) as text) & tab & (fav as text) & tab & (persistent ID of t)
+  return (player state as text) & (ASCII character 9) & (name of t) & (ASCII character 9) & (artist of t) & (ASCII character 9) & (album of t) & (ASCII character 9) & ((duration of t) as text) & (ASCII character 9) & ((player position) as text) & (ASCII character 9) & (fav as text) & (ASCII character 9) & (persistent ID of t)
 end tell'''
 
 
@@ -163,7 +163,7 @@ def browser_js_script(bundle_id, js):
 def youtube_read_script(bundle_id):
     kind = BROWSERS[bundle_id]
     title = "(title of active tab of w)" if kind == "chromium" else "(name of current tab of w)"
-    return youtube_tell(bundle_id, YOUTUBE_JS, fallback=f'"NOJS" & tab & {title} & tab & u')
+    return youtube_tell(bundle_id, YOUTUBE_JS, fallback=f'"NOJS" & (ASCII character 9) & {title} & (ASCII character 9) & u')
 
 
 def parse_player(source, out):

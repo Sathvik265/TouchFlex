@@ -777,6 +777,9 @@ function widgetParamControls(b, upd) {
   if (b.widget === "claudeUsage") out.push(claudeBox());
   if (b.widget === "nowPlaying" || b.widget === "player") {
     const src = (b.params || {}).source;
+    const nojs = Object.entries(S.watch?.cards || {}).some(([k, v]) => k.includes("/youtube/") && v.nojs);
+    if (src === "youtube" && nojs) out.push(el("p", { class: "warnline full", text:
+      "Your browser's \u201cAllow JavaScript from Apple Events\u201d is off, so only the video title and thumbnail can be shown. Turn it on in Brave/Chrome: View \u203a Developer \u203a Allow JavaScript from Apple Events." }));
     out.push(el("p", { class: "hint full", text: src === "youtube"
       ? "YouTube: turn on the browser's \u201cAllow JavaScript from Apple Events\u201d (Brave/Chrome: View \u203a Developer; Safari: Settings \u203a Advanced \u203a Show features for web developers, then Develop menu). The first tap asks to let MTMR control the browser."
       : src === "spotify" ? "Uses Spotify's AppleScript; artwork comes from Spotify's image server. Spotify's AppleScript can't tell whether a song is liked, so the heart sends Spotify's own \u2325\u21e7B shortcut."

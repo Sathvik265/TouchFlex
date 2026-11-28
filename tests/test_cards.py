@@ -233,3 +233,20 @@ class BuiltinPresetsTest(SandboxTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AppleScriptSeparatorTest(unittest.TestCase):
+    """Regression: inside `tell application "Brave"`, the bare word `tab` is the
+    browser's tab class, not a tab character - replies came back as 'NOJStab…'."""
+
+    def test_no_bare_tab_keyword(self):
+        scripts = [cards.spotify_script(), cards.music_script()]
+        for b in ("com.brave.Browser", "com.apple.Safari"):
+            scripts.append(cards.youtube_read_script(b))
+        for s in scripts:
+            self.assertNotRegex(s, r"&\s*tab\s*&")
+
+    def test_nojs_reply_parses(self):
+        info = cards.parse_youtube("NOJS\tWhy Xbox is Dying - YouTube\thttps://www.youtube.com/watch?v=qV-JDd4V41k")
+        self.assertEqual((info["title"], info["nojs"]), ("Why Xbox is Dying", True))
+        self.assertTrue(info["extra"].endswith("/qV-JDd4V41k/mqdefault.jpg"))
