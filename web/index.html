@@ -84,7 +84,7 @@
       <div class="card" id="look-card">
         <div class="card-head"><h3>Look</h3><span class="muted">Empty = inherit global settings</span></div>
         <div class="row look-row">
-          <label>Icon size <input type="range" id="p-iconsize" min="8" max="28" step="1"><output id="p-iconsize-out"></output>
+          <label>Icon size <input type="range" id="p-iconsize" min="8" max="24" step="1"><output id="p-iconsize-out"></output>
             <button class="small ghost" id="p-iconsize-clear">inherit</button></label>
           <label>Width <input type="range" id="p-widthscale" min="0.5" max="2" step="0.05"><output id="p-widthscale-out"></output>
             <button class="small ghost" id="p-widthscale-clear">inherit</button></label>
@@ -141,7 +141,7 @@
   <p class="hint">Defaults for every profile; profiles and single buttons can override them. MTMR itself has no icon-size setting
     (it draws images at their own size, SF Symbols at 15 pt), so TouchFlex re-renders icons at the size you pick.</p>
   <div class="form">
-    <label for="g-iconsize">Icon size (pt)</label><div class="row"><input type="range" id="g-iconsize" min="8" max="28" step="1"><output id="g-iconsize-out"></output><button type="button" class="small ghost" id="g-iconsize-clear">MTMR default</button></div>
+    <label for="g-iconsize">Icon size (pt)</label><div class="row"><input type="range" id="g-iconsize" min="8" max="24" step="1"><output id="g-iconsize-out"></output><button type="button" class="small ghost" id="g-iconsize-clear">MTMR default</button></div>
     <label for="g-widthscale">Width scale</label><div class="row"><input type="range" id="g-widthscale" min="0.5" max="2" step="0.05"><output id="g-widthscale-out"></output><button type="button" class="small ghost" id="g-widthscale-clear">100%</button></div>
     <label for="g-iconcolor">SF icon colour</label><div class="row"><input type="color" id="g-iconcolor"><button type="button" class="small ghost" id="g-iconcolor-clear">white (template)</button></div>
   </div>

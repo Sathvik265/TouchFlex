@@ -33,6 +33,7 @@ Data sources
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.request
@@ -48,7 +49,7 @@ APP_IDS = {"spotify": "com.spotify.client", "music": "com.apple.Music"}
 ACCENT = {"spotify": "#1ed760", "music": "#fa2d48", "youtube": "#ff0033"}
 ART_HOSTS = {"i.scdn.co", "i.ytimg.com", "mosaic.scdn.co"}
 ZWSP = "character id 8203"  # zero-width title: MTMR hides buttons whose title is ""
-CARD_WIDTHS = {"nowPlaying": 300, "claudeUsage": 150}
+CARD_WIDTHS = {"nowPlaying": 330, "claudeUsage": 320}
 
 
 def cards_dir():
@@ -115,19 +116,54 @@ YOUTUBE_JS = ("(()=>{const v=document.querySelector('video');if(!v||!location.ho
               "liked:!!lb&&lb.getAttribute('aria-pressed')==='true'});})()")
 
 
-def browser_js_script(bundle_id, js):
-    """AppleScript that runs `js` in the browser's active tab. bundle_id must
-    be in the BROWSERS allow-list; js is a TouchFlex constant."""
-    js_q = js.replace("\\", "\\\\").replace('"', '\\"')
-    if BROWSERS[bundle_id] == "chromium":
-        run = f'execute active tab of front window javascript "{js_q}"'
-    else:
-        run = f'do JavaScript "{js_q}" in current tab of front window'
+PWA_RE = re.compile(r"^(com\.brave\.Browser|com\.google\.Chrome|com\.microsoft\.edgemac|com\.vivaldi\.Vivaldi|org\.chromium\.Chromium)\.app\.[A-Za-z0-9]+$")
+
+
+def parent_browser(bundle_id):
+    """com.brave.Browser.app.<id> (a site installed as an app) -> com.brave.Browser."""
+    if bundle_id in BROWSERS:
+        return bundle_id
+    m = PWA_RE.match(bundle_id or "")
+    return m.group(1) if m else None
+
+
+def _esc(js):
+    return js.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def youtube_tell(bundle_id, js, fallback=None):
+    """AppleScript: run `js` in the first window (front to back) whose active tab
+    is on youtube.com - a normal tab or YouTube installed as an app. If the
+    browser refuses JavaScript (its "Allow JavaScript from Apple Events" is off),
+    return `fallback` (an AppleScript expression) instead."""
+    kind = BROWSERS[bundle_id]
+    tab = "active tab of w" if kind == "chromium" else "current tab of w"
+    title = "title of active tab of w" if kind == "chromium" else "name of current tab of w"
+    run = (f'execute active tab of w javascript "{_esc(js)}"' if kind == "chromium"
+           else f'do JavaScript "{_esc(js)}" in current tab of w')
+    on_err = f"return {fallback}" if fallback else 'return ""'
     return (f'if application id "{bundle_id}" is not running then return ""\n'
             f'tell application id "{bundle_id}"\n'
-            '  if (count of windows) is 0 then return ""\n'
-            f'  return {run}\n'
-            'end tell')
+            '  repeat with w in windows\n'
+            '    set u to ""\n'
+            f'    try\n      set u to URL of {tab}\n    end try\n'
+            '    if u contains "youtube.com/" then\n'
+            f'      try\n        return {run}\n      on error\n        {on_err}\n      end try\n'
+            '    end if\n'
+            '  end repeat\n'
+            'end tell\n'
+            'return ""').replace("{TITLE}", title)
+
+
+def browser_js_script(bundle_id, js):
+    """Back-compat name: run js in the YouTube window of this browser."""
+    return youtube_tell(bundle_id, js)
+
+
+def youtube_read_script(bundle_id):
+    kind = BROWSERS[bundle_id]
+    title = "(title of active tab of w)" if kind == "chromium" else "(name of current tab of w)"
+    return youtube_tell(bundle_id, YOUTUBE_JS, fallback=f'"NOJS" & tab & {title} & tab & u')
 
 
 def parse_player(source, out):
@@ -147,6 +183,15 @@ def parse_player(source, out):
 def parse_youtube(out):
     if not out:
         return None
+    if out.startswith("NOJS\t"):
+        # JavaScript from Apple Events is off: title and thumbnail from the tab only
+        _, title, url = (out.split("\t") + ["", ""])[:3]
+        vid = re.search(r"[?&]v=([A-Za-z0-9_-]{6,20})", url) or re.search(r"/(?:shorts|live)/([A-Za-z0-9_-]{6,20})", url)
+        t = re.sub(r"^\(\d+\)\s*", "", title).replace(" - YouTube", "").strip()
+        return {"state": "unknown", "playing": True, "title": t[:200] or "YouTube", "artist": "", "album": "",
+                "duration": 0.0, "elapsed": 0.0, "nojs": True,
+                "extra": f"https://i.ytimg.com/vi/{vid.group(1)}/mqdefault.jpg" if vid else "",
+                "key": "yt:" + (vid.group(1) if vid else t[:40]), "liked": False}
     try:
         d = json.loads(out)
     except ValueError:
@@ -167,8 +212,9 @@ def read_player(source, browser=None):
     if source == "music":
         out, _ = _osa(music_script())
         return parse_player("music", out)
+    browser = parent_browser(browser)
     if source == "youtube" and browser in BROWSERS:
-        out, _ = _osa(browser_js_script(browser, YOUTUBE_JS))
+        out, _ = _osa(youtube_read_script(browser), timeout=4)
         return parse_youtube(out)
     return None
 
@@ -272,20 +318,83 @@ def read_claude_usage():
 
 # ------------------------------------------------------------------ MTMR items
 
-def _card_script(state_path):
-    return (f'try\n  set s to read POSIX file "{state_path}"\non error\n  return ""\nend try\n'
-            'if s does not start with "show" then return ""\n'
-            f'return {{({ZWSP}), "img"}}')
+# MTMR draws file/base64 images at most 24x24 pt and titles as one line of 15 pt
+# white text (verified against MTMR 0.28's own code), so a "card" is built from
+# MTMR buttons: a 24 pt artwork/logo image plus live text the agent writes.
+NP_TINT = {"spotify": "#183d27", "music": "#46141d", "youtube": "#401313"}
+ALIVE_SECONDS = 15
 
 
-def card_item(kind, source, width, align, tap_script, style=""):
-    base = card_base(kind, source, width, style)
-    item = {"type": "appleScriptTitledButton", "source": {"inline": _card_script(base + ".state")},
-            "refreshInterval": 1.0, "image": {"filePath": base + ".png"},
-            "alternativeImages": {"img": {"filePath": base + ".png"}}, "width": width, "align": align}
-    if tap_script:
-        item["actions"] = [{"trigger": "singleTap", "action": "appleScript", "actionAppleScript": {"inline": tap_script}}]
-    return item
+def alive_file():
+    return os.path.join(home_dir(), "agent.alive")
+
+
+def _as_lib():
+    """AppleScript helpers prepended to card scripts: read a UTF-8 text file
+    (or "" if missing/empty) and check that the TouchFlex agent is running
+    (it touches agent.alive every second)."""
+    return (f'on tfRead(p)\n  try\n    return read (POSIX file p) as «class utf8»\n  on error\n    return ""\n  end try\nend tfRead\n'
+            f'on tfAlive()\n  try\n    return ((current date) - (modification date of (info for (POSIX file "{alive_file()}")))) < {ALIVE_SECONDS}\n'
+            f'  on error\n    return false\n  end try\nend tfAlive\n')
+
+
+def np_layout(width, show_art=True, show_time=True):
+    """Split a now-playing card's width into (art, title, time) buttons."""
+    art = 30 if show_art else 0
+    time_w = min(220, max(130, int(width * 0.46))) if show_time else 0
+    title = max(60, width - art - time_w - 2)
+    return art, title, time_w
+
+
+def np_files(source, width):
+    base = card_base("nowPlaying", source, width)
+    return {"state": base + ".state", "title": base + ".title.txt", "time": base + ".time.txt", "art": base + "-art.png"}
+
+
+def np_items(source, width, align, params, color, tap_script, open_script):
+    """MTMR items for one now-playing card (shown only while something plays)."""
+    f = np_files(source, width)
+    art_w, title_w, time_w = np_layout(width, params.get("showArtwork", True), params.get("showTime", True))
+    tint = color or NP_TINT[source]
+    gate = (_as_lib() + 'if not tfAlive() then return ""\n'
+            f'if tfRead("{f["state"]}") does not start with "show" then return ""\n')
+    items = []
+
+    def btn(script, w, tap, image=None):
+        it = {"type": "appleScriptTitledButton", "source": {"inline": script}, "refreshInterval": 1.0,
+              "width": w, "align": align, "background": tint}
+        if image:
+            it["image"] = {"filePath": image}
+            it["alternativeImages"] = {"img": {"filePath": image}}
+        if tap:
+            it["actions"] = [{"trigger": "singleTap", "action": "appleScript", "actionAppleScript": {"inline": tap}}]
+        return it
+
+    if art_w:
+        items.append(btn(gate + f'return {{({ZWSP}), "img"}}', art_w, tap_script, f["art"]))
+    items.append(btn(gate + f'set t to tfRead("{f["title"]}")\nif t is "" then return ""\nreturn t', title_w,
+                     open_script or tap_script))
+    if time_w:
+        items.append(btn(gate + f'set t to tfRead("{f["time"]}")\nif t is "" then return ""\nreturn t', time_w, tap_script))
+    return items
+
+
+def usage_text_file(style, show):
+    return os.path.join(cards_dir(), f"claudeUsage-{style}-{show}.txt")
+
+
+def usage_item(style, show, width, align, logo_b64, color=None):
+    """Claude logo (24 pt) + one line of live usage text."""
+    script = (_as_lib() + 'if not tfAlive() then return "TouchFlex is not running"\n'
+              f'set t to tfRead("{usage_text_file(style, show)}")\n'
+              'if t is "" then return "Connect Claude Code in TouchFlex"\nreturn t')
+    it = {"type": "appleScriptTitledButton", "source": {"inline": script}, "refreshInterval": 2.0,
+          "width": width, "align": align, "image": {"base64": logo_b64},
+          "actions": [{"trigger": "singleTap", "action": "appleScript",
+                       "actionAppleScript": {"inline": 'tell application id "com.anthropic.claudefordesktop" to activate'}}]}
+    if color:
+        it["background"] = color
+    return it
 
 
 def _app_tell(source, cmd):
@@ -301,6 +410,7 @@ def control_script(source, control, browser=None):
                 "like": "set favorited of current track to not (favorited of current track)" if source == "music" else None}
         c = cmds.get(control)
         return _app_tell(source, c) if c else None
+    browser = parent_browser(browser)
     if source == "youtube" and browser in BROWSERS:
         js = {"playPause": "(()=>{const v=document.querySelector('video');if(v){v.paused?v.play():v.pause();}return ''})()",
               "next": "(()=>{const b=document.querySelector('.ytp-next-button');if(b)b.click();return ''})()",
@@ -308,7 +418,7 @@ def control_script(source, control, browser=None):
               "back10": "(()=>{const v=document.querySelector('video');if(v)v.currentTime=Math.max(0,v.currentTime-10);return ''})()",
               "forward10": "(()=>{const v=document.querySelector('video');if(v)v.currentTime+=10;return ''})()",
               "like": "(()=>{const b=document.querySelector('like-button-view-model button')||document.querySelector('#segmented-like-button button');if(b)b.click();return ''})()"}[control]
-        return browser_js_script(browser, js)
+        return youtube_tell(browser, js)
     return None
 
 
@@ -333,62 +443,155 @@ def state_script(source, control, browser=None):
               "return b&&b.getAttribute('aria-pressed')==='true'?'b':'a'})()")
     else:
         return None
+    browser = parent_browser(browser)
     if source == "youtube" and browser in BROWSERS:
-        inner = browser_js_script(browser, js).replace("  return execute", "  set r to execute").replace("  return do JavaScript", "  set r to do JavaScript")
-        inner = inner.replace("end tell", f'end tell\nif r is "b" then return {{({ZWSP}), "b"}}\nreturn {{({ZWSP}), "a"}}')
-        return inner
+        return _yt_state(browser, js)
     return None
+
+
+def _yt_state(browser, js):
+    """Stateful YouTube button: image "b" when the page's js returns 'b', else "a"."""
+    body = youtube_tell(browser, js)
+    body = body.replace("return execute", "set r to execute").replace("return do JavaScript", "set r to do JavaScript")
+    body = body.replace('      on error\n        return ""\n      end try', '      on error\n        set r to "a"\n      end try\n      exit repeat')
+    body = body[: body.rindex('\nreturn ""')]
+    return ('set r to "a"\n' + body + f'\nif r is "b" then return {{({ZWSP}), "b"}}\nreturn {{({ZWSP}), "a"}}')
 
 
 # ------------------------------------------------------------------ agent side
 
-def _write_state(base, show):
-    tmp = base + ".state.tmp"
-    with open(tmp, "w") as f:
-        f.write("show" if show else "hide")
-    os.replace(tmp, base + ".state")
+def _write(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
 
 
-def render_now_playing(card, info, art_path):
-    base = card_base("nowPlaying", card["source"], card["width"])
-    p = card["params"]
-    job = {"op": "nowplaying", "w": card["width"], "art": art_path, "title": info["title"], "artist": info["artist"],
-           "elapsed": info["elapsed"], "duration": info["duration"], "playing": info["playing"],
-           "accent": ACCENT[card["source"]].lstrip("#"), "showArtwork": p.get("showArtwork", True),
-           "showTime": p.get("showTime", True), "out": base + ".png"}
-    res = icons.run_jobs([job])
-    return res[0].startswith("ok")
+def touch_alive():
+    path = alive_file()
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, "a"):
+            pass
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def fmt_time(s):
+    s = max(0, int(s or 0))
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+# Widths of 15 pt system-font glyphs as MTMR draws titles (measured with
+# NSString.sizeWithAttributes on macOS 15). Used to fit text to a button.
+GLYPH_W = {" ": 4.0, ":": 4.1, ".": 4.0, ",": 4.0, "'": 3.6, "·": 4.2, "—": 15.0, "-": 6.0, "…": 11.8,
+           "━": 15.0, "─": 15.0, "▶": 11.8, "❚": 6.2, "↻": 12.0, "%": 12.0, "\ufe0e": 0.0}
+for _d in "0123456789":
+    GLYPH_W[_d] = 9.2
+BAR_FULL, BAR_EMPTY, BAR_CELL = "━", "─", 15.0
+
+
+def text_width(text):
+    w = 0.0
+    for ch in text:
+        if ch in GLYPH_W:
+            w += GLYPH_W[ch]
+        elif ord(ch) >= 0x1F000:      # emoji
+            w += 21.0
+        elif ch.isupper():
+            w += 9.6
+        else:
+            w += 7.4
+    return w
+
+
+def clip(text, width, pad=12):
+    """Trim text so MTMR (which centres and clips titles) shows it whole."""
+    room = width - pad
+    if text_width(text) <= room:
+        return text
+    while text and text_width(text + "…") > room:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def progress_text(info, width):
+    if info.get("nojs"):
+        return clip("JS off: see TouchFlex", width)
+    el, du = fmt_time(info["elapsed"]), fmt_time(info["duration"])
+    icon = "▶\ufe0e" if info["playing"] else "❚❚"
+    fixed = text_width(f"{icon} {el}  {du}")
+    cells = int((width - 14 - fixed) // BAR_CELL)
+    if cells < 2:
+        return clip(f"{icon} {el} / {du}", width)
+    cells = min(cells, 14)
+    frac = info["elapsed"] / info["duration"] if info["duration"] else 0
+    done = int(round(max(0.0, min(1.0, frac)) * cells))
+    return f"{icon} {el} {BAR_FULL * done}{BAR_EMPTY * (cells - done)} {du}"
+
+
+def title_text(info, width):
+    t = info["title"] + (f" — {info['artist']}" if info.get("artist") else "")
+    return clip(t, width)
 
 
 def usage_rows(usage, show):
     rows = []
     for r in (usage or {}).get("rows", []):
         pct = r["used"] if show == "used" else 100 - r["used"]
-        rows.append({"label": r["label"], "pct": max(0.0, min(100.0, pct)), "reset": r["reset"]})
+        rows.append({"label": r["label"], "pct": max(0.0, min(100.0, pct)), "used": r["used"], "reset": r["reset"]})
     return rows
 
 
-def render_usage(card, usage):
-    style, show = card["style"].split("-")
-    base = card_base("claudeUsage", "claude", card["width"], card["style"])
-    job = {"op": "usage", "w": card["width"], "style": style, "showLeft": show == "left",
-           "rows": usage_rows(usage, show), "stale": bool(usage and usage.get("stale")),
-           "message": "connect Claude Code" if usage is None else "no data", "out": base + ".png"}
-    return icons.run_jobs([job])[0].startswith("ok")
+def _dot(used):
+    return "🔴" if used >= 90 else "🟡" if used >= 70 else "🟢"
+
+
+def _bar(pct, cells=4):
+    done = int(round(pct / 100 * cells))
+    return BAR_FULL * done + BAR_EMPTY * (cells - done)
+
+
+def usage_text(usage, style, show):
+    if usage is None:
+        return ""
+    rows = usage_rows(usage, show)
+    if not rows:
+        return "No usage data yet"
+    word = "" if show == "used" else " left"
+    if style == "big":
+        main = rows[0]
+        parts = [f"{_dot(main['used'])} {round(main['pct'])}%{word} {main['label']}"]
+        parts += [f"{r['label']} {round(r['pct'])}%" for r in rows[1:]]
+        if main["reset"]:
+            parts.append(f"↻ {main['reset']}")
+        text = "  ·  ".join(parts)
+    else:
+        text = "  ".join(f"{_dot(r['used'])} {r['label']} {_bar(r['pct'])} {round(r['pct'])}%" for r in rows)
+    return text + ("  (old)" if usage.get("stale") else "")
 
 
 class CardManager:
-    """Polls players / the usage file and redraws card images when they change.
-    A card whose profile is on screen is refreshed every second; others every
-    5 s (players) or 30 s (usage), so cards are current when you switch."""
+    """Keeps the text/artwork files behind now-playing and Claude usage cards
+    current. A card whose profile is on screen is refreshed every second;
+    others every 5 s (players) or 30 s (usage). Writes only on change."""
 
     def __init__(self):
         self.sig = {}
         self.next_at = {}
         self.status = {}
 
+    def _put(self, path, text):
+        if self.sig.get(path) != text:
+            _write(path, text)
+            self.sig[path] = text
+
     def tick(self, cards_cfg, active_profiles, frontmost, now=None):
         now = now or time.time()
+        touch_alive()
         for card in cards_cfg:
             key = (card["kind"], card["source"], card["width"], card["style"])
             visible = bool(card["profiles"] & set(active_profiles))
@@ -396,35 +599,39 @@ class CardManager:
                 continue
             if card["kind"] == "claudeUsage":
                 self.next_at[key] = now + (5 if visible else 30)
+                style, show = card["style"].split("-")
                 usage = read_claude_usage()
-                sig = json.dumps(usage_rows(usage, card["style"].split("-")[1]), sort_keys=True) + str(bool(usage and usage["stale"])) + str(usage is None)
-                if sig != self.sig.get(key):
-                    if render_usage(card, usage):
-                        self.sig[key] = sig
-                        _write_state(card_base("claudeUsage", "claude", card["width"], card["style"]), True)
+                self._put(usage_text_file(style, show), usage_text(usage, style, show))
                 self.status[key] = {"connected": usage is not None, "updated": usage and usage["updated"]}
                 continue
             self.next_at[key] = now + (1 if visible else 5)
-            browser = frontmost if card["source"] == "youtube" and frontmost in card["browsers"] else None
-            if card["source"] == "youtube" and not browser:
-                continue  # keep the last picture; it is only shown while the browser is in front
+            f = np_files(card["source"], card["width"])
+            browser = None
+            if card["source"] == "youtube":
+                fb = parent_browser(frontmost) if frontmost and (frontmost in card["browsers"] or parent_browser(frontmost) in card["browsers"]) else None
+                if not fb:
+                    continue  # only shown while that browser / YouTube app is in front; keep the last state
+                browser = fb
             info = read_player(card["source"], browser)
-            base = card_base("nowPlaying", card["source"], card["width"])
             if not info:
-                if self.sig.get(key) != "hidden":
-                    _write_state(base, False)
-                    self.sig[key] = "hidden"
+                self._put(f["state"], "hide")
                 self.status[key] = {"playing": False}
                 continue
-            art = None
-            if card["params"].get("showArtwork", True):
-                if card["source"] == "music":
-                    art = music_art(info["key"])
-                else:
-                    art = fetch_art_url(info["extra"], info["key"])
-            sig = (info["title"], info["artist"], int(info["elapsed"]), int(info["duration"]), info["playing"], art)
-            if sig != self.sig.get(key):
-                if render_now_playing(card, info, art):
-                    self.sig[key] = sig
-                    _write_state(base, True)
-            self.status[key] = {"playing": info["playing"], "title": info["title"]}
+            p = card["params"]
+            art_w, title_w, time_w = np_layout(card["width"], p.get("showArtwork", True), p.get("showTime", True))
+            if art_w:
+                if self.sig.get("art:" + f["art"]) != info["key"]:
+                    src = music_art(info["key"]) if card["source"] == "music" else fetch_art_url(info["extra"], info["key"])
+                    try:
+                        if src:
+                            icons.pad_file(src, f["art"], 24, radius=4)
+                        elif os.path.exists(f["art"]):
+                            os.remove(f["art"])
+                        self.sig["art:" + f["art"]] = info["key"]
+                    except icons.IconError:
+                        pass
+            self._put(f["title"], title_text(info, title_w))
+            if time_w:
+                self._put(f["time"], progress_text(info, time_w))
+            self._put(f["state"], "show")
+            self.status[key] = {"playing": info["playing"], "title": info["title"], "nojs": bool(info.get("nojs"))}

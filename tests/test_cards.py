@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -102,17 +103,48 @@ class CompileTest(unittest.TestCase):
     def test_items(self):
         items = compiler.compile_items(self.store())
         self.assertEqual(mtmr.validate_items(items), [])
-        pp, card, like, nxt, mlike, mcard, usage = items
+        # spotify: playPause, 3 now-playing buttons (art, title, time), like, next; music: like, 3; claude: 1
+        self.assertEqual(len(items), 6 + 4 + 1)
+        pp, art, title, tm, like, nxt = items[:6]
         self.assertEqual(set(pp["alternativeImages"]), {"a", "b"})
         self.assertIn("player state is playing", pp["source"]["inline"])
         self.assertIn("playpause", pp["actions"][0]["actionAppleScript"]["inline"])
-        self.assertTrue(card["image"]["filePath"].endswith("nowPlaying-spotify-300.png"))
-        self.assertIn('does not start with "show"', card["source"]["inline"])
-        self.assertEqual(like["actions"][0]["action"], "keyCombo")                 # Spotify: own shortcut
-        self.assertIn("favorited", mlike["actions"][0]["actionAppleScript"]["inline"])  # Music: real state
-        self.assertIn("activate", mcard["actions"][0]["actionAppleScript"]["inline"])
-        self.assertTrue(usage["image"]["filePath"].endswith("claudeUsage-claude-170-big-used.png"))
+        self.assertTrue(art["image"]["filePath"].endswith("nowPlaying-spotify-330-art.png"))
+        self.assertIn("nowPlaying-spotify-330.title.txt", title["source"]["inline"])
+        self.assertIn("nowPlaying-spotify-330.time.txt", tm["source"]["inline"])
+        for it in (art, title, tm):
+            self.assertIn("tfAlive()", it["source"]["inline"])          # hidden when TouchFlex is not running
+            self.assertEqual(it["background"], cards.NP_TINT["spotify"])
+        self.assertEqual(sum(i["width"] for i in (art, title, tm)) + 2, 330)
+        self.assertEqual(like["actions"][0]["action"], "keyCombo")       # Spotify: own shortcut
+        mlike = items[6]
+        self.assertIn("favorited", mlike["actions"][0]["actionAppleScript"]["inline"])
+        usage = items[-1]
+        self.assertIn("claudeUsage-big-used.txt", usage["source"]["inline"])
+        self.assertIn("base64", usage["image"])                          # Claude logo
         self.assertTrue(re.search(usage["matchAppId"], "com.anthropic.claudefordesktop"))
+
+    @unittest.skipUnless(DARWIN, "osacompile")
+    def test_card_scripts_compile(self):
+        out = os.path.join(tempfile.mkdtemp(), "x.scpt")
+        for it in compiler.compile_items(self.store()):
+            for src in [it["source"]["inline"]] if it.get("source") else []:
+                if "com.spotify.client" in src and not os.path.exists("/Applications/Spotify.app"):
+                    continue  # needs Spotify's dictionary to compile
+                r = subprocess.run(["/usr/bin/osacompile", "-o", out, "-e", src], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, (src[:200], r.stderr))
+
+    def test_youtube_app_profile(self):
+        """YouTube installed as a Brave app is its own bundle id; the card must still compile for it."""
+        pwa = "com.brave.Browser.app.agimnkijcaahngcdmfeangaknmldooml"
+        st = schema.normalize_store({"version": 1, "profiles": [{"id": "yt", "name": "YT", "matchBundleIds": [pwa],
+                                                                 "buttons": [W("nowPlaying", source="youtube")]}]})
+        w = []
+        items = compiler.compile_items(st, warnings=w)
+        self.assertEqual((len(items), w), (3, []))
+        self.assertTrue(all(re.search(i["matchAppId"], pwa) for i in items))
+        self.assertEqual(cards.parent_browser(pwa), "com.brave.Browser")
+        self.assertIsNone(cards.parent_browser("com.evil.Browser.app.x"))
 
     def test_card_widgets_summary(self):
         cw = compiler.card_widgets(self.store())
@@ -148,7 +180,7 @@ class PaletteTest(unittest.TestCase):
 
 @unittest.skipUnless(DARWIN, "renders with AppKit")
 class AgentTest(SandboxTest):
-    def test_card_manager_renders_and_hides(self):
+    def test_card_manager_writes_text_and_hides(self):
         st = schema.normalize_store({"version": 1, "profiles": [
             {"id": "am", "name": "M", "matchBundleIds": ["com.apple.Music"],
              "buttons": [W("nowPlaying", source="music", showArtwork=False), W("claudeUsage", style="bars")]}]})
@@ -158,18 +190,36 @@ class AgentTest(SandboxTest):
                    "elapsed": 50, "extra": "false", "key": "1"}
         with mock.patch.object(cards, "read_player", return_value=playing):
             mgr.tick(cfg, ["am"], "com.apple.Music", now=1000)
-        base = cards.card_base("nowPlaying", "music", 300)
-        self.assertEqual(rb(base + ".state"), b"show")
-        self.assertEqual(rb(base + ".png")[:4], b"\x89PNG")
-        usage_base = cards.card_base("claudeUsage", "claude", 150, "bars-used")
-        self.assertEqual(rb(usage_base + ".png")[:4], b"\x89PNG")  # "connect Claude Code" placeholder
-        m1 = os.path.getmtime(base + ".png")
+        f = cards.np_files("music", 330)
+        self.assertEqual(rb(f["state"]), b"show")
+        self.assertEqual(rb(f["title"]).decode(), "Song — Band")
+        self.assertIn("0:50", rb(f["time"]).decode())
+        self.assertIn("━", rb(f["time"]).decode())
+        self.assertTrue(os.path.exists(cards.alive_file()))
+        self.assertEqual(rb(cards.usage_text_file("bars", "used")), b"")     # not connected yet
+        m1 = os.path.getmtime(f["title"])
         with mock.patch.object(cards, "read_player", return_value=playing):
-            mgr.tick(cfg, ["am"], "com.apple.Music", now=1002)  # same second of the song -> no redraw
-        self.assertEqual(os.path.getmtime(base + ".png"), m1)
+            mgr.tick(cfg, ["am"], "com.apple.Music", now=1002)  # unchanged -> no rewrite
+        self.assertEqual(os.path.getmtime(f["title"]), m1)
         with mock.patch.object(cards, "read_player", return_value=None):
             mgr.tick(cfg, ["am"], "com.apple.Music", now=1004)
-        self.assertEqual(rb(base + ".state"), b"hide")
+        self.assertEqual(rb(f["state"]), b"hide")
+
+    def test_text_fits_buttons(self):
+        info = {"playing": True, "title": "A very long song title that cannot possibly fit", "artist": "Artist",
+                "elapsed": 61, "duration": 3700}
+        art, title_w, time_w = cards.np_layout(330)
+        self.assertLessEqual(cards.text_width(cards.title_text(info, title_w)), title_w - 12)
+        self.assertLessEqual(cards.text_width(cards.progress_text(info, time_w)), time_w - 12)
+        self.assertTrue(cards.title_text(info, title_w).endswith("…"))
+        self.assertIn("1:01:40", cards.progress_text(info, time_w))
+
+    def test_usage_text(self):
+        u = {"rows": [{"label": "5h", "used": 95.0, "reset": "1h"}, {"label": "7d", "used": 10.0, "reset": "3d"}], "stale": True}
+        bars = cards.usage_text(u, "bars", "used")
+        self.assertTrue(bars.startswith("🔴 5h") and "🟢 7d" in bars and bars.endswith("(old)"))
+        self.assertIn("5%", cards.usage_text(u, "big", "left"))
+        self.assertEqual(cards.usage_text(None, "bars", "used"), "")
 
 
 class BuiltinPresetsTest(SandboxTest):

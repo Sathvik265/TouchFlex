@@ -684,7 +684,7 @@ function widthControl(b, p) {
 function sizeControls(b, p, upd, withColor) {
   const out = [];
   const inherited = eff({}, p, "iconSize");
-  const range = el("input", { type: "range", min: "8", max: "28", step: "1", value: b.iconSize ?? inherited ?? 15, "aria-label": "Icon size",
+  const range = el("input", { type: "range", min: "8", max: "24", step: "1", value: b.iconSize ?? inherited ?? 15, "aria-label": "Icon size",
     oninput: (e) => { outp.textContent = `${e.target.value} pt`; b.iconSize = Number(e.target.value); livePreview(); },
     onchange: (e) => upd({ iconSize: Number(e.target.value) }) });
   const outp = el("output", { text: b.iconSize ? `${b.iconSize} pt` : inherited ? `${inherited} pt (inherited)` : "MTMR default" });
@@ -760,6 +760,17 @@ function widgetParamControls(b, upd) {
           try { const r = await api("/api/screen-capture", { method: "POST", body: {} }); TB.sys.screenCapture = r.allowed;
             toast(r.allowed ? "Screen Recording allowed" : "Approve TouchFlex's process in System Settings → Privacy & Security → Screen Recording, then restart TouchFlex"); render(); }
           catch (e) { toast(e.message, true); } } })));
+  }
+  if (b.widget === "tabIcons" || b.widget === "tabPreviews") {
+    const w = S.watch || {};
+    const ago = (t) => (t ? `${Math.max(0, Math.round(Date.now() / 1000 - t))} s ago` : "never");
+    const seen = Object.entries(w.tabs || {});
+    const err = w.tabsError;
+    out.push(el("div", { class: "full row" },
+      el("span", { class: w.running ? "pill ok" : "pill bad", text: w.running ? "TouchFlex agent running" : "Agent not running: icons cannot update" }),
+      ...seen.map(([bid, t]) => el("span", { class: "pill", text: `${appName(bid) || bid}: ${t.count ?? t.tabs.length} tabs read ${ago(t.at)}` })),
+      ...Object.entries(w.slotsWritten || {}).map(([bid, t]) => el("span", { class: "pill", text: `icons last changed ${ago(t)}` })),
+      err ? el("span", { class: "pill bad", text: `couldn't read ${appName(err.browser) || err.browser}: ${err.error}` }) : null));
   }
   if (b.widget === "tabIcons" || b.widget === "tabPreviews") out.push(el("p", { class: "hint full", text:
     "Favicons come from the browser's own icon cache (Brave/Chrome/Edge/Vivaldi; Safari tabs get a letter tile). Tap a slot on the Touch Bar to switch to that tab. Needs the Automation permission for the browser." }));

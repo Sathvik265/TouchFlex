@@ -152,8 +152,8 @@ def builtin_presets():
         "claude-usage": {
             "id": "claude", "name": "Claude", "matchBundleIds": ["com.anthropic.claudefordesktop"], "matchUrlPatterns": [],
             "description": "Claude plan usage: 5-hour and weekly limits with reset countdown (from Claude Code's status line).",
-            "buttons": [esc(), _w("claudeUsage", style="big", show="used", width=180),
-                        _w("claudeUsage", style="bars", show="used", width=160),
+            "buttons": [esc(), _w("claudeUsage", style="big", show="used", width=260),
+                        _w("claudeUsage", style="bars", show="used", width=320),
                         btn("", "cmd+n", "square.and.pencil", width=50),
                         btn("", "cmd+k", "magnifyingglass", width=50),
                         dict(volume(), width=150)],

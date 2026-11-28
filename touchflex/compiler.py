@@ -339,13 +339,6 @@ PLAYER_ICONS = {"playPause": ("play.fill", "pause.fill"), "like": ("heart", "hea
                 "back10": ("gobackward.10",), "forward10": ("goforward.10",)}
 
 
-def card_width(ctx, b):
-    from . import cards
-    w = b.get("width") or (170 if b["widget"] == "claudeUsage" and (b.get("params") or {}).get("style") == "big"
-                           else cards.CARD_WIDTHS.get(b["widget"], 44))
-    return ctx.scale_width(w)
-
-
 def _player_icon_jobs(ctx, b):
     from . import cards
     params = b.get("params") or {}
@@ -367,25 +360,31 @@ def _sf(ctx, job):
     return png if png else icons.render_sf(*job)
 
 
+def card_width(ctx, b):
+    from . import cards
+    params = b.get("params") or {}
+    w = b.get("width") or (260 if b["widget"] == "claudeUsage" and params.get("style") == "big"
+                           else cards.CARD_WIDTHS.get(b["widget"], 44))
+    return ctx.scale_width(w)
+
+
 def _card_items(ctx, b, p, pattern, overrides):
     """nowPlaying / player / claudeUsage -> MTMR items (see cards.py)."""
     from . import cards, icons
     params = b.get("params") or {}
     kind = b["widget"]
     if kind == "claudeUsage":
-        w = card_width(ctx, b)
-        it = cards.card_item("claudeUsage", "claude", w, b["align"],
-                             'tell application id "com.anthropic.claudefordesktop" to activate',
-                             style=params.get("style", "bars") + "-" + params.get("show", "used"))
+        it = cards.usage_item(params.get("style", "bars"), params.get("show", "used"), card_width(ctx, b), b["align"],
+                              icons.claude_logo(18), b.get("color"))
         it["matchAppId"] = pattern
         return [it]
     source = params.get("source", "spotify")
     if source == "youtube":
-        browsers = tab_browsers(p, overrides)
-        if not browsers and not p["matchUrlPatterns"]:
-            ctx.warn(f"YouTube {kind} in '{p['name']}' does nothing: the profile is not bound to a browser or YouTube URL")
+        targets = media_browsers(p, overrides)
+        if not targets and not p["matchUrlPatterns"]:
+            ctx.warn(f"YouTube {kind} in '{p['name']}' does nothing: bind the profile to a browser, YouTube installed as an app, or a YouTube URL")
             return []
-        targets = [(bid, combine_match(pattern, "^" + _escape(bid) + "$")) for bid in browsers]
+        targets = [(bid, combine_match(pattern, "^" + _escape(bid) + "$")) for bid in targets]
     else:
         targets = [(None, pattern)]
     out = []
@@ -393,10 +392,11 @@ def _card_items(ctx, b, p, pattern, overrides):
         if kind == "nowPlaying":
             w = card_width(ctx, b)
             tap = params.get("tap", "playPause")
-            tap_script = (cards.control_script(source, "playPause", browser) if tap == "playPause"
-                          else (f'tell application id "{cards.APP_IDS[source]}" to activate' if tap == "open" and source in cards.APP_IDS
-                                else None))
-            it = cards.card_item("nowPlaying", source, w, b["align"], tap_script)
+            play = cards.control_script(source, "playPause", browser)
+            open_app = f'tell application id "{cards.APP_IDS[source]}" to activate' if source in cards.APP_IDS else None
+            items = cards.np_items(source, w, b["align"], params, b.get("color"),
+                                   play if tap == "playPause" else (open_app if tap == "open" else None),
+                                   open_app if tap != "none" else None)
         else:
             control = params.get("control", "playPause")
             size = ctx.pick(b, "iconSize") or 16
@@ -423,8 +423,20 @@ def _card_items(ctx, b, p, pattern, overrides):
             it["bordered"] = b.get("bordered", True)
             if b.get("color"):
                 it["background"] = b["color"]
-        it["matchAppId"] = match
-        out.append(it)
+            items = [it]
+        for it in items:
+            it["matchAppId"] = match
+            out.append(it)
+    return out
+
+
+def media_browsers(profile, overrides=None):
+    """Browsers (and sites installed as browser apps) a YouTube widget serves."""
+    from .cards import PWA_RE
+    if profile["fallback"]:
+        return list(BROWSERS)
+    out = [b for b in profile["matchBundleIds"] if b in BROWSERS or PWA_RE.match(b)]
+    out += [b for b, pid in (overrides or {}).items() if pid == profile["id"] and b not in out]
     return out
 
 
@@ -447,7 +459,7 @@ def card_widgets(store, overrides=None):
                 src, style = params.get("source", "spotify"), ""
             key = (b["widget"], src, w, style)
             entry = {"kind": b["widget"], "source": src, "width": w, "style": style, "params": params,
-                     "profile": p["id"], "browsers": tab_browsers(p, overrides) or (list(BROWSERS) if p["matchUrlPatterns"] else [])}
+                     "profile": p["id"], "browsers": media_browsers(p, overrides) or (list(BROWSERS) if p["matchUrlPatterns"] else [])}
             if key in seen:
                 for e in out:
                     if (e["kind"], e["source"], e["width"], e["style"]) == key:

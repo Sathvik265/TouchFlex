@@ -162,12 +162,18 @@ There are four TouchFlex presets: **Spotify player**, **Apple Music player**, **
 | **Claude usage** | 5-hour and weekly plan usage (*used* or *left*) with colour levels and reset countdown; *bars* or *big* style; tap opens Claude | Claude Code status line (see below) |
 
 How it works:
-- Cards are images TouchFlex redraws, about once a second while visible. MTMR re-reads them from `~/.touchflex/cards/` like the tab widgets, so nothing reloads.
+- **MTMR's limits shape the cards** (verified by running MTMR 0.28's own code):
+  - every file or base64 image is scaled to fit **24 × 24 pt**;
+  - a title is **one line of 15 pt white text**.
+
+  So a card can't be one big picture: a 300 pt image would be drawn 24 × 2 pt. Instead, a now-playing card is three buttons sharing a tint: 24 pt artwork, `Title — Artist`, and `▶ 1:39 ━━━──── 3:33`. Claude usage is the Claude logo plus a line like `🟢 5h ━━── 42%  🟡 7d ━━━─ 81%`.
+- **The text is live.** TouchFlex writes it to small files in `~/.touchflex/cards/` about once a second while visible. MTMR's buttons read them, so nothing reloads, and TouchFlex no longer redraws images every second.
+- **If TouchFlex isn't running** (its heartbeat file `~/.touchflex/agent.alive` is older than 15 s), cards hide, the Claude card says *TouchFlex is not running*, and tab slots show their tab's title instead of a possibly stale icon.
 - **Spotify.**
   - Artwork is downloaded from Spotify's image server (`i.scdn.co` only); Apple Music artwork is read locally.
   - Spotify's AppleScript has no "liked" property, so its heart sends Spotify's own ⌥⇧B shortcut, which needs Accessibility.
   - **Spotify is not installed on the dev Mac, so its scripts are unverified.** The Music, Brave, Chrome and Safari scripts compile against those apps' dictionaries.
-- **YouTube** needs the browser's *Allow JavaScript from Apple Events*:
+- **YouTube** works in a normal tab or as an installed web app (e.g. `com.brave.Browser.app.…`); TouchFlex finds the window that's showing YouTube. Without JavaScript the card still shows the title and thumbnail, but no time, progress or like state. It needs the browser's *Allow JavaScript from Apple Events*:
   - Brave/Chrome: View › Developer.
   - Safari: Develop menu.
 
@@ -191,11 +197,12 @@ There are two separate widgets, usable in any profile bound to Brave, Chrome, Ed
 | **Tab icons** | One slot per tab with the site's favicon (optional short title); the active tab has a ring | Switches to that tab |
 | **Tab previews** | Wider slots with a thumbnail of the page and its title | Switches to that tab |
 
-How it works without making the bar flicker:
+How it works without making the bar flicker (tested end-to-end: TouchFlex's tab code against your real favicon cache, feeding MTMR 0.28's own button code, with tabs reordered, added and switched):
 - Each slot is an MTMR `appleScriptTitledButton` whose image is a file, `~/.touchflex/tabs/<browser>/icon-N.png` or `preview-N.png`. MTMR re-reads that file on every refresh (1 s), and the TouchFlex agent rewrites only the files that changed. `items.json` is never rewritten for tab changes.
 - An empty title collapses a slot to width 0, so slots past your last tab disappear.
+- **TouchFlex is the only thing that asks the browser.** Once a second it fetches every tab's URL and title in a single request, writes `slots.txt` (tab count and titles) and the icon files, and the slot buttons read those files. If the browser can't be read (timeout, Automation denied), the tab widget's settings show the reason.
 - **Favicons** come from the browser's own local icon cache (Chromium `Favicons` database), with no network requests. Safari's cache is in a protected container, so Safari tabs get a coloured letter tile.
-- **Thumbnails** are a screenshot of the browser window, taken after a tab has been in front for ~1.5 s, scaled to the Touch Bar and cached per page for 2 minutes. They're opt-in (*Live thumbnails*) and need Screen Recording permission. Tabs you haven't looked at yet show their icon. There is no way to get thumbnails of background tabs: browsers don't expose them to other apps.
+- **Thumbnails are at most 24 pt wide**, because of MTMR's image limit. They're a screenshot of the browser window, taken after a tab has been in front for ~1.5 s, scaled to the Touch Bar and cached per page for 2 minutes. They're opt-in (*Live thumbnails*) and need Screen Recording permission. Tabs you haven't looked at yet show their icon. There is no way to get thumbnails of background tabs: browsers don't expose them to other apps.
 - The agent (`python3 -m touchflex serve` or the LaunchAgent) must be running for icons and previews to update. Titles and tab switching work even without it.
 
 ## Sizes
@@ -209,7 +216,7 @@ Both come out at 2× pixels and 144 dpi, so they stay sharp on the Touch Bar. Re
 
 | Setting | Where | Effect |
 |---|---|---|
-| Icon size (8–28 pt) | *More → Global sizes & colours*, a profile's *Look* card, or one button | Re-renders SF Symbols, PNGs and preset images |
+| Icon size (8–24 pt; MTMR's image box is 24 pt, so icons are drawn centred in it) | *More → Global sizes & colours*, a profile's *Look* card, or one button | Re-renders SF Symbols, PNGs and preset images |
 | Width scale (50–200 %) | global or per profile | Multiplies every item's width: buttons, dock, sliders, widgets |
 | Icon colour | global, profile or button | Colour of SF Symbols (only when a size or colour is set) |
 | Width (pt) | per button/widget | Exact width before scaling |

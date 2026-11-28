@@ -174,41 +174,60 @@ def browser_url(bundle_id, timeout=2.0):
     return url or None
 
 
-def browser_tabs(bundle_id, timeout=3.0):
+class TabsError(RuntimeError):
+    pass
+
+
+def browser_tabs(bundle_id, timeout=6.0):
     """Tabs of the browser's front window: (active_index (1-based), [(url, title)]).
-    Returns None if there is no window. bundle_id must be in schema.BROWSERS."""
+
+    Fetches every URL and every title as two lists (one Apple Event each)
+    instead of two events per tab, so it stays fast with many tabs. Returns
+    None when the browser has no window; raises TabsError (with the reason)
+    when the browser could not be asked, so failures are visible."""
     kind = BROWSERS.get(bundle_id)
     if kind is None:
         return None
-    if kind == "chromium":
-        active, title = "active tab index of w", "title of t"
-    else:
-        active, title = "index of current tab of w", "name of t"
+    active = "active tab index of w" if kind == "chromium" else "index of current tab of w"
+    title = "title" if kind == "chromium" else "name"
     script = (f'tell application id "{bundle_id}"\n'
               '  if (count of windows) is 0 then return ""\n'
               '  set w to front window\n'
-              f'  set out to ({active} as text) & linefeed\n'
-              '  repeat with t in tabs of w\n'
-              '    set u to ""\n    set n to ""\n'
-              '    try\n      set u to URL of t\n    end try\n'
-              f'    try\n      set n to {title}\n    end try\n'
-              '    set out to out & u & tab & n & linefeed\n'
-              '  end repeat\n'
-              '  return out\n'
-              'end tell')
+              f'  set a to ({active}) as text\n'
+              '  set us to URL of tabs of w\n'
+              f'  set ts to {title} of tabs of w\n'
+              'end tell\n'
+              'set AppleScript\'s text item delimiters to (ASCII character 30)\n'
+              'set uj to us as text\nset tj to ts as text\n'
+              'set AppleScript\'s text item delimiters to ""\n'
+              'return a & (ASCII character 29) & uj & (ASCII character 29) & tj')
     try:
         r = subprocess.run([OSASCRIPT, "-e", script], capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    except subprocess.TimeoutExpired:
+        raise TabsError(f"{bundle_id} did not answer within {timeout:.0f} s")
+    except OSError as e:
+        raise TabsError(str(e))
     if r.returncode != 0:
         if "-1743" in r.stderr:
             raise AutomationDenied(bundle_id)
-        return None
+        raise TabsError(r.stderr.strip()[-200:] or f"osascript exit {r.returncode}")
     return parse_tabs(r.stdout)
 
 
 def parse_tabs(text):
-    lines = text.rstrip("\n").split("\n")
+    """Parse browser_tabs output: active \x1d urls(\x1e) \x1d titles(\x1e).
+    Also accepts the older line format (active, then url<TAB>title lines)."""
+    text = text.rstrip("\n")
+    if "\x1d" in text:
+        parts = text.split("\x1d")
+        if len(parts) != 3 or not parts[0].strip().isdigit():
+            return None
+        urls = parts[1].split("\x1e") if parts[1] else []
+        titles = parts[2].split("\x1e") if parts[2] else []
+        titles += [""] * (len(urls) - len(titles))
+        clean = lambda v: "" if v.strip() == "missing value" else v.strip()
+        return int(parts[0].strip()), [(clean(u), clean(t)) for u, t in zip(urls, titles)]
+    lines = text.split("\n")
     if not lines or not lines[0].strip().isdigit():
         return None
     tabs = []

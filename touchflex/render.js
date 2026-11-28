@@ -38,10 +38,33 @@ function job(j) {
     if (img.isNil()) return "fail missing";
     img = img.imageWithSymbolConfiguration($.NSImageSymbolConfiguration.configurationWithPointSizeWeight(j.pt, 0));
     var s = img.size;
-    return save(canvas(s.width, s.height, function (r) {
-      img.drawInRectFromRectOperationFraction(r, $.NSZeroRect, $.NSCompositingOperationSourceOver, 1.0);
-      rgb(j.color).set; $.NSRectFillUsingOperation(r, $.NSCompositingOperationSourceAtop);
+    // MTMR scales every file/base64 image to fit a 24x24 pt box; drawing the symbol centred on a
+    // 24 pt canvas makes MTMR show it at exactly its own size.
+    var C = j.canvas || 0, cw = C || s.width, ch = C || s.height;
+    var f = Math.min(1, cw / s.width, ch / s.height), dw = s.width * f, dh = s.height * f;
+    return save(canvas(cw, ch, function (r) {
+      var d = $.NSMakeRect((cw - dw) / 2, (ch - dh) / 2, dw, dh);
+      img.drawInRectFromRectOperationFraction(d, $.NSZeroRect, $.NSCompositingOperationSourceOver, 1.0);
+      rgb(j.color).set; $.NSRectFillUsingOperation(d, $.NSCompositingOperationSourceAtop);
     }), j.out);
+  }
+  if (j.op === "pad") {
+    // fit an image into size x size points, centred on a canvas x canvas point PNG (rounded corners optional)
+    var im2 = loadImage(j["in"]);
+    if (!im2) return "fail unreadable";
+    var C2 = j.canvas || 24, S = j.size || C2, isz = im2.size;
+    var k = Math.min(S / isz.width, S / isz.height), w2 = isz.width * k, h2 = isz.height * k;
+    return save(canvas(C2, C2, function () {
+      var d2 = $.NSMakeRect((C2 - w2) / 2, (C2 - h2) / 2, w2, h2);
+      if (j.radius) { $.NSGraphicsContext.saveGraphicsState; $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(d2, j.radius, j.radius).addClip; }
+      im2.drawInRectFromRectOperationFraction(d2, $.NSZeroRect, $.NSCompositingOperationSourceOver, 1.0);
+      if (j.radius) $.NSGraphicsContext.restoreGraphicsState;
+      if (j.ring) { var p2 = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSInsetRect($.NSMakeRect(0, 0, C2, C2), 0.75, 0.75), 4, 4); p2.setLineWidth(1.5); rgb(j.ring).set; p2.stroke; }
+    }), j.out);
+  }
+  if (j.op === "claudelogo") {
+    var C3 = j.canvas || 24;
+    return save(canvas(C3, C3, function () { claudeLogo(C3 / 2, C3 / 2, (j.size || 18) / 2, j.color || "d97757"); }), j.out);
   }
   if (j.op === "tint" || j.op === "ring") {
     var im = loadImage(j["in"]);

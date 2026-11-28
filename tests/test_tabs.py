@@ -104,15 +104,15 @@ class TabAssetsTest(SandboxTest):
         sources = {"com.brave.Browser": src}
         tab_list = [("https://www.youtube.com/watch?v=1", "YT"), ("https://example.org/", "Ex")]
         n = tabs.update_slots("com.brave.Browser", 2, tab_list, {"icon"}, 4, sources)
-        self.assertEqual(n, 2)
+        self.assertEqual(n, 3)  # two icons + slots.txt
         p1, p2 = tabs.slot_path("com.brave.Browser", "icon", 1), tabs.slot_path("com.brave.Browser", "icon", 2)
         self.assertTrue(os.path.exists(p1) and os.path.exists(p2))
         self.assertFalse(os.path.exists(tabs.slot_path("com.brave.Browser", "icon", 3)))
         self.assertEqual(rb(p1)[:8], b"\x89PNG\r\n\x1a\n")
         # unchanged state -> no rewrites (MTMR reads these every second)
         self.assertEqual(tabs.update_slots("com.brave.Browser", 2, tab_list, {"icon"}, 4, sources), 0)
-        # active tab moves -> both slots change (ring moves)
-        self.assertEqual(tabs.update_slots("com.brave.Browser", 1, tab_list, {"icon"}, 4, sources), 2)
+        # active tab moves -> both slots change (ring moves) + slots.txt (active index)
+        self.assertEqual(tabs.update_slots("com.brave.Browser", 1, tab_list, {"icon"}, 4, sources), 3)
         # tab closed -> slot file removed
         tabs.update_slots("com.brave.Browser", 1, tab_list[:1], {"icon"}, 4, sources)
         self.assertFalse(os.path.exists(p2))
@@ -196,3 +196,19 @@ class RealSystemTest(unittest.TestCase):
         bid = macos.frontmost_bundle_id()
         self.assertIsInstance(bid, str)
         self.assertRegex(bid, r"^[A-Za-z0-9.\-_]+$")
+
+
+class SlotsFileTest(SandboxTest):
+    def test_agent_writes_slot_titles_and_slots_read_them_first(self):
+        tabs.write_slots_text("com.brave.Browser", 2, [("https://a.org/", "A\nb"), ("https://b.org/", "B")], 4)
+        self.assertEqual(rb(tabs.slots_file("com.brave.Browser")).decode().splitlines(), ["2", "2", "A b", "B", "", ""])
+        self.assertFalse(tabs.write_slots_text("com.brave.Browser", 2, [("https://a.org/", "A\nb"), ("https://b.org/", "B")], 4))
+        script = tabs.slot_script("com.brave.Browser", 2, True, 12)
+        self.assertLess(script.index("slots.txt"), script.index('tell application id "com.brave.Browser"'))
+        self.assertIn('return {t, "off"}', script)  # TouchFlex not running: title text, blank image
+
+    def test_bulk_tab_parse_and_errors(self):
+        self.assertEqual(macos.parse_tabs("1\x1dhttps://x/\x1emissing value\x1dX\x1eY"), (1, [("https://x/", "X"), ("", "Y")]))
+        with mock.patch.object(macos.subprocess, "run", side_effect=subprocess.TimeoutExpired("osascript", 6)):
+            with self.assertRaises(macos.TabsError):
+                macos.browser_tabs("com.brave.Browser")

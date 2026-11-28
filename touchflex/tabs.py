@@ -41,7 +41,7 @@ FAVICON_DBS = {
     "com.vivaldi.Vivaldi": "Vivaldi",
     "org.chromium.Chromium": "Chromium",
 }
-ICON_PT = 18
+ICON_PT = 16            # favicon size inside MTMR's 24 pt image box
 PREVIEW_PT = 24          # thumbnail height in points (Touch Bar is 30 pt)
 LETTER_COLORS = ["#c4302b", "#1565c0", "#2e7d32", "#6a1b9a", "#c25e00", "#00695c", "#4527a0", "#ad1457"]
 _lock = threading.Lock()
@@ -125,23 +125,28 @@ class FaviconSource:
 def favicon_file(bundle_id, url, sources):
     """Cached PNG (ICON_PT, 2x) for the URL's favicon, or a letter tile."""
     host = host_of(url) or "?"
-    out = os.path.join(icons.cache_dir("favicons"), _h(bundle_id + "|" + host) + ".png")
+    out = os.path.join(icons.cache_dir("favicons"), "p24-" + _h(bundle_id + "|" + host) + ".png")
     if os.path.exists(out) and time.time() - os.path.getmtime(out) < 24 * 3600:
         return out
     src = sources.setdefault(bundle_id, FaviconSource(bundle_id))
     raw = src.png_for(url) if url.startswith("http") else None
     if raw:
         try:
-            data = icons.png_from_bytes(raw, ICON_PT)
-            with open(out + ".tmp", "wb") as f:
+            data = icons.png_from_bytes(raw, ICON_PT * 2)
+            with open(out + ".src.png", "wb") as f:
                 f.write(data)
-            os.replace(out + ".tmp", out)
+            icons.pad_file(out + ".src.png", out, ICON_PT, radius=3)
+            os.remove(out + ".src.png")
             return out
         except icons.IconError:
             pass
-    letter = os.path.join(icons.cache_dir("favicons"), "L-" + _h(host) + ".png")
+    letter = os.path.join(icons.cache_dir("favicons"), "L24-" + _h(host) + ".png")
     color = LETTER_COLORS[int(_h(host), 16) % len(LETTER_COLORS)]
-    icons.letter_icons([(host[:1] if host != "?" else "•", ICON_PT, color, letter)])
+    if not os.path.exists(letter):
+        icons.letter_icons([(host[:1] if host != "?" else "•", ICON_PT, color, letter + ".src.png")])
+        if os.path.exists(letter + ".src.png"):
+            icons.pad_file(letter + ".src.png", letter, ICON_PT)
+            os.remove(letter + ".src.png")
     return letter if os.path.exists(letter) else None
 
 
@@ -155,11 +160,13 @@ def store_preview(url, screenshot_path):
     """Scale a window screenshot to a Touch Bar thumbnail and cache it."""
     with open(screenshot_path, "rb") as f:
         raw = f.read()
-    data = icons.png_from_bytes(raw, PREVIEW_PT)
+    # MTMR fits images into 24x24 pt, so a thumbnail is at most 24 pt wide
+    data = icons.png_from_bytes(raw, PREVIEW_PT * 2)
     out = preview_cache(url)
-    with open(out + ".tmp", "wb") as f:
+    with open(out + ".src.png", "wb") as f:
         f.write(data)
-    os.replace(out + ".tmp", out)
+    icons.pad_file(out + ".src.png", out, 24, radius=2)
+    os.remove(out + ".src.png")
     return out
 
 
@@ -191,10 +198,35 @@ def _install(src, dst, active):
     return True
 
 
+def slots_file(bundle_id):
+    return os.path.join(tabs_dir(bundle_id), "slots.txt")
+
+
+def write_slots_text(bundle_id, active, tabs, max_slots):
+    """count, active index, then one title per slot - read by the slot buttons
+    so they do not have to ask the browser themselves every second."""
+    lines = [str(len(tabs)), str(active)]
+    for n in range(max_slots):
+        t = tabs[n][1] if n < len(tabs) else ""
+        lines.append(" ".join(t.split()))  # no newlines inside a title
+    text = "\n".join(lines) + "\n"
+    path = slots_file(bundle_id)
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return False
+    except OSError:
+        pass
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+    return True
+
+
 def update_slots(bundle_id, active, tabs, kinds, max_slots, sources):
     """Write icon-N / preview-N files for the first max_slots tabs.
     kinds: set of 'icon'/'preview'. Returns number of files changed."""
-    changed = 0
+    changed = int(write_slots_text(bundle_id, active, tabs, max_slots))
     with _lock:
         for n in range(1, max_slots + 1):
             url = tabs[n - 1][0] if n <= len(tabs) else None
@@ -213,29 +245,51 @@ def update_slots(bundle_id, active, tabs, kinds, max_slots, sources):
 
 # ------------------------------------------------------------- compiler side
 
+TRANSPARENT_PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+
+
 def slot_script(bundle_id, n, show_title, chars):
-    """AppleScript for slot n: returns {title, "img"}; "" hides the slot."""
+    """AppleScript for slot n: returns {title, image key}; "" hides the slot.
+
+    While the TouchFlex agent runs (heartbeat newer than 15 s) the slot reads the
+    tab count and its title from slots.txt and shows its icon file ("img");
+    the agent is the only thing asking the browser, once a second.
+    If the agent is not running the icon files would be stale, so the slot asks
+    the browser for its title and shows it as text with a blank image ("off")."""
+    from .cards import alive_file, ALIVE_SECONDS
     kind = BROWSERS[bundle_id]
-    active = "active tab index of w" if kind == "chromium" else "index of current tab of w"
     name = "title" if kind == "chromium" else "name"
-    lines = [
-        f'if application id "{bundle_id}" is not running then return ""',
-        f'tell application id "{bundle_id}"',
-        '  if (count of windows) is 0 then return ""',
-        '  set w to front window',
-        f'  if (count of tabs of w) < {n} then return ""',
-    ]
-    if show_title:
-        lines += [
-            '  set t to ""',
-            f'  try\n    set t to {name} of tab {n} of w\n  end try',
-            f'  if (length of t) > {chars} then set t to (text 1 thru {chars} of t) & "…"',
-            '  if t is "" then set t to " "',
-        ]
-    else:
-        lines.append('  set t to " "')
-    lines += ['  return {t, "img"}', 'end tell']
-    return "\n".join(lines)
+    short = max(4, min(chars, 10))
+    shown = (f'  if (length of t) > {chars} then set t to (text 1 thru {chars} of t) & "…"\n'
+             '  if t is "" then set t to " "\n') if show_title else '  set t to " "\n'
+    return (
+        'set ok to false\n'
+        'try\n'
+        f'  set ok to ((current date) - (modification date of (info for (POSIX file "{alive_file()}")))) < {ALIVE_SECONDS}\n'
+        'end try\n'
+        'if ok then\n'
+        '  set s to ""\n'
+        f'  try\n    set s to read (POSIX file "{slots_file(bundle_id)}") as «class utf8»\n  end try\n'
+        '  if s is not "" then\n'
+        '    set ls to paragraphs of s\n'
+        f'    if (count of ls) < {n + 2} then return ""\n'
+        f'    if ((item 1 of ls) as integer) < {n} then return ""\n'
+        f'    set t to item {n + 2} of ls\n'
+        + shown.replace("\n  ", "\n    ").replace("  if", "    if", 1).replace("  set t to \" \"", "    set t to \" \"") +
+        '    return {t, "img"}\n'
+        '  end if\n'
+        'end if\n'
+        f'if application id "{bundle_id}" is not running then return ""\n'
+        f'tell application id "{bundle_id}"\n'
+        '  if (count of windows) is 0 then return ""\n'
+        '  set w to front window\n'
+        f'  if (count of tabs of w) < {n} then return ""\n'
+        '  set t to ""\n'
+        f'  try\n    set t to {name} of tab {n} of w\n  end try\n'
+        'end tell\n'
+        f'if (length of t) > {short} then set t to (text 1 thru {short} of t) & "…"\n'
+        'if t is "" then set t to "tab"\n'
+        'return {t, "off"}')
 
 
 def tap_script(bundle_id, n):
@@ -257,7 +311,7 @@ def slot_items(bundle_id, kind, params, width, color, align):
             "source": {"inline": slot_script(bundle_id, n, show_title, chars)},
             "refreshInterval": float(params.get("refreshInterval", 1)),
             "image": {"filePath": path},
-            "alternativeImages": {"img": {"filePath": path}},
+            "alternativeImages": {"img": {"filePath": path}, "off": {"base64": TRANSPARENT_PNG}},
             "align": align,
             "actions": [{"trigger": "singleTap", "action": "appleScript",
                          "actionAppleScript": {"inline": tap_script(bundle_id, n)}}],

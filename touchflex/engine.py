@@ -45,7 +45,8 @@ class Engine:
         self.last_apply = None
         self.last_error = None
         self.watch = {"running": False, "frontmost": None, "url": None,
-                      "automationDenied": [], "lastWrite": None, "tabs": {}, "screenCapture": None}
+                      "automationDenied": [], "lastWrite": None, "tabs": {}, "screenCapture": None,
+                      "tabsError": None, "slotsWritten": {}}
         self._fav_sources = {}
         from .cards import CardManager
         self.cards = CardManager()
@@ -106,13 +107,21 @@ class Engine:
                 has_url_profiles = any(p["enabled"] and p["matchUrlPatterns"] for p in st["profiles"])
                 bid = macos.frontmost_bundle_id()
                 self.watch["frontmost"] = bid
+                from .cards import touch_alive
+                touch_alive()  # MTMR scripts check this to know the icon/text files are current
                 desired = dict(self.overrides)
                 if bid in BROWSERS:
                     url = None
                     if (has_url_profiles or bid in tabw) and bid not in denied:
                         try:
                             if bid in tabw:
-                                res = macos.browser_tabs(bid)
+                                try:
+                                    res = macos.browser_tabs(bid)
+                                    self.watch["tabsError"] = None
+                                except macos.TabsError as e:
+                                    res = None
+                                    self.watch["tabsError"] = {"browser": bid, "error": str(e), "at": time.time()}
+                                    log.warning("could not read %s tabs: %s", bid, e)
                                 if res:
                                     active, tab_list = res
                                     if 0 < active <= len(tab_list):
@@ -173,10 +182,12 @@ class Engine:
         """Refresh the per-slot favicon/preview files MTMR reads, and take a
         preview screenshot once a tab has been active for ~1.5 s."""
         from . import tabs
-        self.watch["tabs"][bid] = {"active": active, "at": time.time(),
+        self.watch["tabs"][bid] = {"active": active, "at": time.time(), "count": len(tab_list),
                                    "tabs": [{"url": u, "title": t, "host": tabs.host_of(u)} for u, t in tab_list[:16]]}
         try:
-            tabs.update_slots(bid, active, tab_list, cfg["kinds"], cfg["max"], self._fav_sources)
+            changed = tabs.update_slots(bid, active, tab_list, cfg["kinds"], cfg["max"], self._fav_sources)
+            if changed:
+                self.watch["slotsWritten"][bid] = time.time()
             if not (cfg["capture"] and url and "preview" in cfg["kinds"]):
                 return
             now = time.time()

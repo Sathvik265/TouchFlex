@@ -240,9 +240,9 @@ def apps():
             osa("Volume −", 'tell application id "org.videolan.vlc" to volumeDown', "speaker.wave.1.fill"),
             osa("Volume +", 'tell application id "org.videolan.vlc" to volumeUp', "speaker.wave.3.fill"), VOLUME_SLIDER]},
         "Claude": {"bundleIds": ["com.anthropic.claudefordesktop"], "items": [
-            wid("Usage (big)", "claudeUsage", 180, style="big", show="used"),
-            wid("Usage (bars)", "claudeUsage", 160, style="bars", show="used"),
-            wid("Usage left (bars)", "claudeUsage", 160, style="bars", show="left"),
+            wid("Usage (big)", "claudeUsage", 260, style="big", show="used"),
+            wid("Usage (bars)", "claudeUsage", 320, style="bars", show="used"),
+            wid("Usage left (bars)", "claudeUsage", 320, style="bars", show="left"),
             kc("New session", "cmd+n", "square.and.pencil", 50), kc("Command palette", "cmd+k", "command", 50),
             kc("Toggle sidebar", "cmd+b", "sidebar.left"), kc("Open folder", "cmd+shift+o", "folder"),
             kc("Previous session", "cmd+shift+[", "arrow.left.square"), kc("Next session", "cmd+shift+]", "arrow.right.square"),

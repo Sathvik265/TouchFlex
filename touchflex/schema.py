@@ -34,7 +34,7 @@ CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 BUTTON_TYPES = ("button", "volume", "brightness", "scriptTitle", "widget", "mtmr")
 MAX_RAW_ITEM = 600_000  # bytes of JSON for one raw MTMR item (embedded images)
-ICON_SIZE_RANGE = (8, 28)      # pt; the Touch Bar is 30 pt tall
+ICON_SIZE_RANGE = (8, 24)      # pt; MTMR fits every image into a 24 pt box
 WIDTH_SCALE_RANGE = (0.5, 2.0)
 ALIGNS = ("left", "center", "right")
 ACTION_KINDS = ("none", "keyCombo", "media", "shell", "appleScript", "openUrl")

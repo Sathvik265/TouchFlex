@@ -193,19 +193,20 @@ class IconSizeTest(SandboxTest):
         st = self.store([{"type": "button", "label": "", "icon": "sf:play.fill"}])
         self.assertEqual(compiler.compile_items(st)[0]["image"], {"systemName": "play.fill"})
 
-    def test_sf_symbol_rendered_at_size_with_retina_pixels(self):
-        st = self.store([{"type": "button", "label": "", "icon": "sf:play.fill", "iconSize": 24, "iconColor": "#ff8800"}])
-        img = compiler.compile_items(st)[0]["image"]
-        w, h = png_size(img["base64"])
-        small = self.store([{"type": "button", "label": "", "icon": "sf:play.fill", "iconSize": 12}])
-        w2, h2 = png_size(compiler.compile_items(small)[0]["image"]["base64"])
-        self.assertGreater(h, h2 * 1.6)
+    def test_sf_symbol_rendered_at_size_on_mtmr_canvas(self):
+        """MTMR fits every image into 24x24 pt, so custom sizes are drawn on a 24 pt (48 px) canvas."""
+        big = self.store([{"type": "button", "label": "", "icon": "sf:play.fill", "iconSize": 22, "iconColor": "#ff8800"}])
+        small = self.store([{"type": "button", "label": "", "icon": "sf:play.fill", "iconSize": 10}])
+        a = compiler.compile_items(big)[0]["image"]["base64"]
+        b = compiler.compile_items(small)[0]["image"]["base64"]
+        self.assertEqual((png_size(a), png_size(b)), ((48, 48), (48, 48)))
+        self.assertNotEqual(a, b)
 
     def test_profile_icon_size_resizes_raw_item_images(self):
         prof, _ = presets.to_profile("minimalistic")
         st = schema.normalize_store({"version": 1, "profiles": [dict(prof, enabled=True, matchBundleIds=["a.b"], iconSize=10)]})
-        heights = {png_size(i["image"]["base64"])[1] for i in compiler.compile_items(st) if "base64" in i.get("image", {})}
-        self.assertEqual(heights, {20})  # 10 pt at 2x
+        sizes = {png_size(i["image"]["base64"]) for i in compiler.compile_items(st) if "base64" in i.get("image", {})}
+        self.assertEqual(sizes, {(48, 48)})  # 10 pt icon centred on MTMR's 24 pt box
 
     def test_unknown_symbol_falls_back_with_warning(self):
         st = self.store([{"type": "button", "label": "", "icon": "sf:no.such.symbol.xyz", "iconSize": 20}])

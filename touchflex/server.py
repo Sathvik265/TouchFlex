@@ -11,6 +11,7 @@ Security model:
   * strict CSP, no inline script, no external resources;
   * all profile data goes through schema.normalize_store.
 """
+import base64
 import json
 import logging
 import mimetypes
@@ -163,6 +164,14 @@ class Handler(BaseHTTPRequestHandler):
                                    "source": "https://github.com/Toxblh/MTMR-presets"})
             if path == "/api/card":
                 return self._card(parse_qs(urlsplit(self.path).query))
+            if path == "/api/cardart":
+                return self._card_art(parse_qs(urlsplit(self.path).query))
+            if path == "/api/claudelogo":
+                try:
+                    data = base64.b64decode(icons.claude_logo(18))
+                except icons.IconError as e:
+                    return self._error(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
+                return self._send(HTTPStatus.OK, data, "image/png", extra={"Cache-Control": "max-age=3600"})
             if path == "/api/claude":
                 return self._json(claude_status())
             if path.startswith("/presets/"):
@@ -413,51 +422,63 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"store": st, "widths": preview(st), "profileId": prof["id"], "notes": notes})
 
     def _card(self, q):
-        """Preview image of a card: the live picture when the agent has drawn
-        one, otherwise a sample rendered with the real renderer."""
+        """What a now-playing / Claude usage card shows: live text written by
+        the agent when available, otherwise a sample (JSON for the preview)."""
         kind = (q.get("kind") or [""])[0]
         source = (q.get("source") or [""])[0]
-        style = (q.get("style") or [""])[0]
+        style = (q.get("style") or ["bars-used"])[0]
         try:
             width = int(float((q.get("width") or ["0"])[0]))
         except ValueError:
             width = 0
         if kind not in ("nowPlaying", "claudeUsage") or not (40 <= width <= 1000):
             return self._error(HTTPStatus.BAD_REQUEST, "bad card")
-        if kind == "nowPlaying" and source not in schema.PLAYER_SOURCES:
+        if kind == "claudeUsage":
+            if not re.fullmatch(r"(bars|big)-(used|left)", style):
+                return self._error(HTTPStatus.BAD_REQUEST, "bad style")
+            st, show = style.split("-")
+            usage = cards.read_claude_usage()
+            text = cards.usage_text(usage, st, show) if usage else ""
+            live = bool(text)
+            if not live:
+                sample = {"rows": [{"label": "5h", "used": 42.0, "reset": "2h13m"}, {"label": "7d", "used": 18.0, "reset": "4d2h"}], "stale": False}
+                text = cards.usage_text(sample, st, show)
+            return self._json({"live": live, "text": text, "logo": "/api/claudelogo"})
+        if source not in schema.PLAYER_SOURCES:
             return self._error(HTTPStatus.BAD_REQUEST, "bad source")
-        if kind == "claudeUsage" and not re.fullmatch(r"(bars|big)-(used|left)", style):
-            return self._error(HTTPStatus.BAD_REQUEST, "bad style")
-        base = cards.card_base(kind, "claude" if kind == "claudeUsage" else source, width, style if kind == "claudeUsage" else "")
-        try:
-            with open(base + ".state") as f:
-                live = f.read().startswith("show")
-        except OSError:
-            live = False
-        if live and os.path.exists(base + ".png"):
-            return self._png(base + ".png")
-        sample = os.path.join(icons.cache_dir("cardsamples"), os.path.basename(base) + ".png")
-        if not os.path.exists(sample):
+        f = cards.np_files(source, width)
+        art_w, title_w, time_w = cards.np_layout(width)
+
+        def rd(p):
             try:
-                if kind == "nowPlaying":
-                    demo = {"spotify": ("I Can't Wait To Get There", "The Weeknd"), "music": ("infinite source", "Deftones"),
-                            "youtube": ("Video title", "Channel name")}[source]
-                    icons.run_jobs([{"op": "nowplaying", "w": width, "art": None, "title": demo[0], "artist": demo[1],
-                                     "elapsed": 99, "duration": 213, "playing": True, "accent": cards.ACCENT[source].lstrip("#"),
-                                     "out": sample}])
-                else:
-                    st, show = style.split("-")
-                    rows = [{"label": "5h", "pct": 42 if show == "used" else 58, "reset": "2h13m"},
-                            {"label": "7d", "pct": 18 if show == "used" else 82, "reset": "4d2h"}]
-                    usage = cards.read_claude_usage()
-                    if usage and usage["rows"]:
-                        rows = cards.usage_rows(usage, show)
-                    icons.run_jobs([{"op": "usage", "w": width, "style": st, "showLeft": show == "left", "rows": rows, "out": sample}])
-            except icons.IconError as e:
-                return self._error(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
-        if not os.path.exists(sample):
-            return self._error(HTTPStatus.NOT_FOUND, "no preview")
-        return self._png(sample)
+                with open(p, encoding="utf-8") as fh:
+                    return fh.read()
+            except OSError:
+                return ""
+        live = rd(f["state"]).startswith("show")
+        if live:
+            title, time_t = rd(f["title"]), rd(f["time"])
+        else:
+            demo = {"spotify": ("I Can't Wait To Get There", "The Weeknd"), "music": ("infinite source", "Deftones"),
+                    "youtube": ("Video title", "Channel")}[source]
+            info = {"title": demo[0], "artist": demo[1], "elapsed": 99, "duration": 213, "playing": True}
+            title, time_t = cards.title_text(info, title_w), cards.progress_text(info, time_w)
+        art = f"/api/cardart?source={source}&width={width}" if live and os.path.exists(f["art"]) else None
+        return self._json({"live": live, "title": title, "time": time_t, "art": art,
+                           "widths": [art_w, title_w, time_w], "tint": cards.NP_TINT[source]})
+
+    def _card_art(self, q):
+        source = (q.get("source") or [""])[0]
+        try:
+            width = int((q.get("width") or ["0"])[0])
+        except ValueError:
+            width = 0
+        if source not in schema.PLAYER_SOURCES or not (40 <= width <= 1000):
+            return self._error(HTTPStatus.BAD_REQUEST, "bad card")
+        path = cards.np_files(source, width)["art"]
+        if not os.path.exists(path):
+            return self._error(HTTPStatus.NOT_FOUND, "no artwork")
+        return self._png(path)
 
     def _preset_file(self, rel):
         """Screenshots/icons from the vendored preset library (images only)."""

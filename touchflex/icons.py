@@ -81,8 +81,11 @@ def _hex(color):
     return c[-6:] if len(c) in (6, 8) else "ffffff"
 
 
+MTMR_BOX = 24  # pt: MTMR fits every file/base64 image into 24x24 (Data.image -> resize(maxSize:))
+
+
 def sf_path(name, size, color):
-    return os.path.join(cache_dir(), "sf-" + _key(name, size, color.lower()) + ".png")
+    return os.path.join(cache_dir(), "sf24-" + _key(name, size, color.lower()) + ".png")
 
 
 def render_sf_many(jobs):
@@ -98,7 +101,8 @@ def render_sf_many(jobs):
             todo.append((job, path))
     if todo:
         with _lock:
-            res = run_jobs([{"op": "sf", "name": n, "pt": s, "color": _hex(c), "out": p} for (n, s, c), p in todo])
+            res = run_jobs([{"op": "sf", "name": n, "pt": s, "color": _hex(c), "canvas": MTMR_BOX, "out": p}
+                            for (n, s, c), p in todo])
         for (job, path), line in zip(todo, res):
             if line.startswith("ok") and os.path.exists(path):
                 out[job] = read_b64(path)
@@ -138,17 +142,42 @@ def _sips_png(raw, size=None):
             return f.read()
 
 
+def pad_file(src, out, size, radius=0, ring=None):
+    """Fit an image into size x size pt, centred on a 24 pt canvas, so MTMR
+    (which scales every image to fit 24x24) shows it at `size`."""
+    job = {"op": "pad", "in": src, "size": size, "canvas": MTMR_BOX, "out": out}
+    if radius:
+        job["radius"] = radius
+    if ring:
+        job["ring"] = _hex(ring)
+    with _lock:
+        res = run_jobs([job])
+    if not res[0].startswith("ok"):
+        raise IconError("could not resize image: " + res[0])
+    return out
+
+
 def resize_image(b64, size):
-    """Scale an image (base64, any format sips reads) to `size` pt tall."""
+    """Image (base64, any format) shown at `size` pt on the Touch Bar."""
     raw = base64.b64decode(b64)
-    path = os.path.join(cache_dir(), "img-" + _key(raw, size) + ".png")
+    path = os.path.join(cache_dir(), "img24-" + _key(raw, size) + ".png")
+    if os.path.exists(path):
+        return read_b64(path)
+    if not available():
+        raise IconError("osascript/sips not available to resize images")
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "in.png")
+        with open(src, "wb") as f:
+            f.write(raw if raw[:8] == b"\x89PNG\r\n\x1a\n" else _sips_png(raw))
+        pad_file(src, path, size)
+    return read_b64(path)
+
+
+def claude_logo(size=18, color="#d97757"):
+    path = os.path.join(cache_dir(), "claude-" + _key(size, color) + ".png")
     if not os.path.exists(path):
-        if not available():
-            raise IconError("sips not available to resize images")
-        data = _sips_png(raw, size)
-        with open(path + ".tmp", "wb") as f:
-            f.write(data)
-        os.replace(path + ".tmp", path)
+        with _lock:
+            run_jobs([{"op": "claudelogo", "size": size, "canvas": MTMR_BOX, "color": _hex(color), "out": path}])
     return read_b64(path)
 
 

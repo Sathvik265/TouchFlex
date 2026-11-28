@@ -80,10 +80,12 @@ function imageFromSource(src, size, color, tintImages) {
   if (!src) return null;
   if (src.systemName) return sfNode(src.systemName, size || 15, color);
   if (src.base64) {
-    const ps = pngPointSize(src.base64) || { w: 20, h: 20 };
-    let w = ps.w, h = ps.h;
-    if (size) { w = (ps.w * size) / ps.h; h = size; }
-    return tintedImg(src.base64, tintImages ? color : null, w, h);
+    // MTMR scales every file/base64 image to fit a 24x24 pt box (Data.image -> resize),
+    // up or down; TouchFlex pads custom-size icons so they keep `size` inside that box.
+    const ps = pngPointSize(src.base64) || { w: 24, h: 24 };
+    const box = size || 24;
+    const k = box / Math.max(ps.w, ps.h);
+    return tintedImg(src.base64, tintImages ? color : null, ps.w * k, ps.h * k);
   }
   if (src.filePath) return el("span", { class: "tb-text dim", text: "🖼" });
   return null;
@@ -156,15 +158,15 @@ function itemSpec(b, p) {
     return spec;
   }
   if (t === "tabIcons" || t === "tabPreviews") return tabSpec(b, p, spec, t);
-  if (t === "nowPlaying" || t === "claudeUsage") {
-    // the real card image: live when TouchFlex has drawn one, else a sample from the same renderer
+  if (t === "nowPlaying") return nowPlayingSpec(b, p, spec);
+  if (t === "claudeUsage") {
     const pr = b.params || {};
-    const big = t === "claudeUsage" && pr.style === "big";
-    const w = spec.width || (t === "nowPlaying" ? 300 : big ? 170 : 150);
-    spec.width = w; spec.kind = "card"; spec.bordered = false;
-    const q = new URLSearchParams({ kind: t, width: String(w), source: pr.source || "spotify",
-      style: `${pr.style || "bars"}-${pr.show || "used"}`, t: String(Math.floor(Date.now() / 5000)) });
-    spec.bgImage = `/api/card?${q}`; // drawn as the item's background: exact 30 pt card, no layout surprises
+    const st = `${pr.style || "bars"}-${pr.show || "used"}`;
+    spec.width = spec.width || (pr.style === "big" ? 260 : 320);
+    spec.bordered = !!spec.bg;
+    const d = cardData({ kind: "claudeUsage", width: spec.width, style: st });
+    add(imgNode("/api/claudelogo", 24, 24));
+    text(d ? d.text : "…", d && !d.live ? "dim" : "");
     return spec;
   }
   if (t === "player") {
@@ -201,6 +203,45 @@ function itemSpec(b, p) {
   const title = raw && typeof raw.title === "string" && raw.title ? raw.title : (rawImg && PRESET_TITLE[t] !== undefined ? "" : sample[t] ?? t);
   if (title) text(title);
   if (t === "swipe") { spec.kind = "swipe"; spec.bordered = false; }
+  return spec;
+}
+
+// live card text from the agent (or a sample), fetched and cached for the preview
+TB.cards = new Map();
+function cardData(q) {
+  const key = JSON.stringify(q);
+  const hit = TB.cards.get(key);
+  if (!hit || Date.now() - hit.at > 4000) {
+    if (!hit?.pending) {
+      TB.cards.set(key, { ...(hit || {}), pending: true, at: hit?.at || 0 });
+      fetch(`/api/card?${new URLSearchParams(q)}`).then((r) => r.json()).then((d) => {
+        const changed = JSON.stringify(hit?.data) !== JSON.stringify(d);
+        TB.cards.set(key, { data: d, at: Date.now() });
+        if (changed && typeof profile === "function" && profile()) renderStrip(profile());
+      }).catch(() => TB.cards.set(key, { data: hit?.data, at: Date.now() }));
+    }
+  }
+  return hit?.data || null;
+}
+function npLayout(width, showArt, showTime) {   // mirrors cards.np_layout
+  const art = showArt ? 30 : 0;
+  const time = showTime ? Math.min(220, Math.max(130, Math.floor(width * 0.46))) : 0;
+  return [art, Math.max(60, width - art - time - 2), time];
+}
+function nowPlayingSpec(b, p, spec) {
+  const pr = b.params || {};
+  const source = pr.source || "spotify";
+  const w = spec.width || 330;
+  const [artW, titleW, timeW] = npLayout(w, pr.showArtwork !== false, pr.showTime !== false);
+  const d = cardData({ kind: "nowPlaying", source, width: w });
+  const tint = b.color || (d && d.tint) || { spotify: "#183d27", music: "#46141d", youtube: "#401313" }[source];
+  const dim = !d || !d.live ? "dim-live" : "";
+  spec.kind = "segs"; spec.bordered = true; spec.width = w;
+  spec.segs = [];
+  if (artW) spec.segs.push({ w: artW, bg: tint, kids: [d && d.art ? imgNode(d.art, 24, 24) : el("span", { class: "tb-text", text: "♪" })] });
+  spec.segs.push({ w: titleW, bg: tint, kids: [el("span", { class: `tb-text ${dim}`, text: d ? d.title : "…" })] });
+  if (timeW) spec.segs.push({ w: timeW, bg: tint, kids: [el("span", { class: `tb-text ${dim}`, text: d ? d.time : "" })] });
+  spec.note = d && d.live ? "live from TouchFlex" : "sample (shows your track while something plays and TouchFlex is running)";
   return spec;
 }
 
@@ -268,7 +309,16 @@ function itemNode(spec, selected) {
   node.style.fontSize = pt(15);
   if (spec.bg) { node.style.background = spec.bg; node.classList.add("bordered"); }
   if (spec.bgImage) { node.style.backgroundImage = `url("${spec.bgImage}")`; node.style.backgroundSize = "100% 100%"; node.style.backgroundRepeat = "no-repeat"; }
-  if (spec.kind === "tabs") {
+  if (spec.kind === "segs") {
+    node.classList.remove("bordered");
+    node.style.gap = pt(1);
+    for (const sg of spec.segs) {
+      const seg = el("span", { class: "tab-slot bordered" }, ...sg.kids);
+      seg.style.width = pt(sg.w); seg.style.height = pt(TB.H); seg.style.background = sg.bg;
+      node.append(seg);
+    }
+    node.title = spec.note;
+  } else if (spec.kind === "tabs") {
     node.classList.remove("bordered");
     node.style.gap = pt(1);
     for (const s of spec.slots) {
