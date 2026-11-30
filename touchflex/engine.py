@@ -156,6 +156,7 @@ class Engine:
                 else:
                     pending, pending_count = None, 0
                 self._cards_tick(st, bid, cache)
+                self._text_tick(st, bid, cache)
                 stop.wait(poll if bid in BROWSERS else max(poll, 1.0))
             except Exception as e:  # keep the agent alive
                 log.exception("watcher error: %s", e)
@@ -177,6 +178,20 @@ class Engine:
             self.watch["cards"] = {"/".join(map(str, k)): v for k, v in self.cards.status.items()}
         except Exception as e:  # never break app switching because of cards
             log.warning("card update failed: %s", e)
+
+    def _text_tick(self, st, bid, cache):
+        """Run the suggestions poller only while a profile with the widget is in front."""
+        from .text import SUGGESTER
+        try:
+            ov = dict(self.overrides)
+            if cache.get("text_ov") != ov or "textw" not in cache or cache.get("text_st") is not st:
+                cache.update(textw=compiler.text_widgets(st, ov), text_ov=ov, text_st=st)
+            if not cache["textw"] and not SUGGESTER.slots:
+                return
+            active = compiler.resolve_profile(st, bid, overrides=ov) if bid else []
+            SUGGESTER.set_visible(max([cache["textw"].get(p, 0) for p in active] or [0]))
+        except Exception as e:
+            log.warning("text suggestions update failed: %s", e)
 
     def _tabs_update(self, bid, active, tab_list, cfg, url):
         """Refresh the per-slot favicon/preview files MTMR reads, and take a

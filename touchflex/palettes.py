@@ -42,6 +42,14 @@ def osa(label, script, icon, width=50, color=None):
                     "longAction": {"kind": "none"}}]
 
 
+def typed(label, text, emoji=None, width=None):
+    """A button that types `text` (an emoji or a snippet) into the frontmost app."""
+    return [label, {"type": "button", "label": "" if emoji else text[:12], "icon": {"kind": "emoji", "value": emoji} if emoji else None,
+                    "width": width or (44 if emoji else max(50, 14 + 8 * min(len(text), 12))), "align": "center",
+                    "bordered": True, "color": None, "action": {"kind": "typeText", "text": text},
+                    "longAction": {"kind": "none"}}]
+
+
 def wid(label, widget, width=None, align="center", color=None, **params):
     b = {"type": "widget", "widget": widget, "label": "", "align": align, "params": params}
     if width:
@@ -82,6 +90,43 @@ def categories():
             kc("Tab key", "tab", "arrow.right.to.line"), kc("Delete", "delete", "delete.left"),
             kc("Arrow left", "left", "arrowtriangle.left.fill"), kc("Arrow right", "right", "arrowtriangle.right.fill"),
             kc("Arrow up", "up", "arrowtriangle.up.fill"), kc("Arrow down", "down", "arrowtriangle.down.fill"),
+        ],
+        "Text": [
+            wid("Text suggestions (QuickType-style)", "textSuggest", slots=3),
+            kc("Emoji & symbols picker", "ctrl+cmd+space", "face.smiling"),
+            *[typed(f"Type {e}", e, emoji=e) for e in ("😂", "👍", "❤️", "🙏", "🎉", "🔥", "✅", "😊")],
+            typed("Type a snippet", "Thanks!"),
+            txt("Copy", "cmd+c"), txt("Cut", "cmd+x"), txt("Paste", "cmd+v"),
+            txt("Paste as plain text", "cmd+option+shift+v", "Paste ¶", 70),
+            txt("Undo", "cmd+z"), txt("Redo", "cmd+shift+z"), txt("Select all", "cmd+a", "All"),
+            kc("Bold", "cmd+b", "bold"), kc("Italic", "cmd+i", "italic"), kc("Underline", "cmd+u", "underline"),
+            kc("Find", "cmd+f", "magnifyingglass"), kc("Find next", "cmd+g", "chevron.down"),
+            kc("Find previous", "cmd+shift+g", "chevron.up"), kc("Find & replace", "cmd+option+f", "arrow.2.squarepath"),
+            kc("Check spelling", "cmd+;", "textformat.abc.dottedunderline"),
+            txt("Word left", "option+left", "← word", 66), txt("Word right", "option+right", "word →", 66),
+            txt("Line start", "cmd+left", "⇤", 44), txt("Line end", "cmd+right", "⇥", 44),
+            txt("Top of document", "cmd+up", "⤒", 44), txt("End of document", "cmd+down", "⤓", 44),
+            txt("Select word left", "option+shift+left", "⇧← word", 74), txt("Select word right", "option+shift+right", "⇧word →", 74),
+            txt("Select to line start", "cmd+shift+left", "⇧⇤", 44), txt("Select to line end", "cmd+shift+right", "⇧⇥", 44),
+            kc("Delete word", "option+delete", "delete.backward"), txt("Delete to line start", "cmd+delete", "⌫ line", 60),
+            kc("Forward delete", "forwarddelete", "delete.forward"),
+            kc("Indent", "cmd+]", "increase.indent"), kc("Outdent", "cmd+[", "decrease.indent"),
+            txt("Toggle comment", "cmd+/", "//", 44), txt("New line (no send)", "shift+return", "⇧⏎", 44),
+        ],
+        "Screenshot & System": [
+            # macOS's own screenshot shortcuts: no Screen Recording permission needed for MTMR
+            kc("Screenshot area → clipboard", "ctrl+cmd+shift+4", "camera.viewfinder", 50),
+            kc("Screenshot area → file", "cmd+shift+4", "crop", 50),
+            kc("Screenshot screen → file", "cmd+shift+3", "camera", 50),
+            kc("Screenshot & recording toolbar", "cmd+shift+5", "camera.on.rectangle", 50),
+            sh("Screenshot a window → clipboard", "screencapture -iWc", "macwindow"),  # shell: MTMR needs Screen Recording
+            kc("Lock screen", "ctrl+cmd+q", "lock"),
+            sh("Sleep display", "pmset displaysleepnow", "moon.zzz"),
+            wid("Do Not Disturb", "dnd", 44), wid("Dark mode", "darkMode", 44), wid("Night Shift", "nightShift", 44),
+            kc("Mission Control", "ctrl+up", "rectangle.3.group"), kc("App windows", "ctrl+down", "rectangle.stack"),
+            kc("Show desktop", "cmd+f3", "menubar.dock.rectangle"),
+            kc("Emoji & symbols", "ctrl+cmd+space", "face.smiling"),
+            kc("Force quit…", "cmd+option+escape", "xmark.octagon"),
         ],
         "Tabs": [
             kc("New tab", "cmd+t", "plus"), kc("Close tab", "cmd+w", "xmark"),

@@ -55,7 +55,7 @@ class TabScriptTest(unittest.TestCase):
             {"id": "yt", "name": "YT", "matchUrlPatterns": ["youtube.com"],
              "buttons": [{"type": "widget", "widget": "tabIcons", "label": "", "params": {"maxTabs": 2}}]},
             {"id": "brave", "name": "Brave", "matchBundleIds": ["com.brave.Browser"], "buttons": [{"type": "widget", "widget": "escape"}]}]})
-        self.assertEqual(compiler.compile_items(st, overrides={}), [{"type": "escape", "align": "center",
+        self.assertEqual(compiler.compile_items(st, overrides={}), [{"type": "escape", "align": "left",
                                                                     "matchAppId": "^(?:com\\.brave\\.Browser)$"}])
         items = compiler.compile_items(st, overrides={"com.brave.Browser": "yt"})
         self.assertEqual(sum(1 for i in items if i["type"] == "appleScriptTitledButton"), 2)

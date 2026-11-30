@@ -331,3 +331,200 @@ def items_json_to_profile(items, profile_id, name, base_dir=None):
             "matchBundleIds": [], "matchUrlPatterns": [],
             "buttons": items_to_buttons(items, files, warnings)}
     return prof, warnings
+
+
+# ---------------------------------------------------------------- elements
+# The presets broken into single elements (buttons and widgets) you add one at
+# a time. Only a small index is kept in memory; an element's item (and its
+# image) is re-resolved from the vendored preset file when it is needed.
+
+from .schema import RAW_BUTTON_TYPES  # noqa: E402  (schema does not import presets)
+
+_elements = {"list": None, "by_id": None}
+_LIVE_TYPES = {"appleScriptTitledButton", "shellScriptTitledButton"}
+
+
+def _resolved_walk(preset_id):
+    """[(index, resolved item)] for every item of a preset (group children too)."""
+    meta, items = load_items(preset_id)
+    files = _files_in(_author_dir(meta["file"]))
+    out = []
+    for i, it in enumerate(_walk_items(items)):
+        r = resolve_item(it, files, [])
+        if r is not None:
+            r.pop("matchAppId", None)  # the preset author's app binding; your profile decides
+            img = it.get("image")
+            if isinstance(img, dict) and isinstance(img.get("filePath"), str):
+                r["__hint"] = os.path.splitext(os.path.basename(img["filePath"]))[0]
+            out.append((i, r))
+    return meta, out
+
+
+def _element_name(it):
+    """A readable name for an untitled preset button (its image file name,
+    the app its script talks to, the URL host, the key...)."""
+    t = it.get("type")
+    title = it.get("title")
+    if isinstance(title, str) and title.strip():
+        return title.strip()[:40]
+    if t in _LIVE_TYPES:
+        src = (it.get("source") or {}).get("inline") if isinstance(it.get("source"), dict) else None
+        what = ""
+        if isinstance(src, str) and src.strip():
+            m = re.search(r'tell application (?:id )?"([^"]+)"', src)
+            if m:
+                what = m.group(1)
+            else:
+                line = next((ln.strip() for ln in src.splitlines() if ln.strip() and not ln.strip().startswith(("#", "--"))), "")
+                what = line[:28]
+        elif isinstance(it.get("source"), dict) and it["source"].get("filePath"):
+            what = os.path.basename(str(it["source"]["filePath"]))
+        return (("live AppleScript" if t.startswith("apple") else "live shell") + (f" · {what}" if what else ""))[:40]
+    if t != "staticButton":
+        return FRIENDLY.get(t, t)[:40]
+    hint = it.get("__hint")
+    if hint and not re.fullmatch(r"(?i)(icon|image|img|button|untitled)?[-_ ]?\d*", hint):
+        return re.sub(r"[-_]+", " ", hint)[:40]
+    acts = [a for a in it.get("actions") or [] if isinstance(a, dict)] or [it]
+    for a in acts:
+        kind = a.get("action")
+        if kind == "openUrl" and isinstance(a.get("url"), str):
+            m = re.match(r"^[a-z]+://(?:www\.)?([^/?#]+)", a["url"])
+            return ("open " + (m.group(1) if m else a["url"]))[:40]
+        src = a.get("actionAppleScript") or it.get("actionAppleScript")
+        if kind == "appleScript" and isinstance(src, dict) and isinstance(src.get("inline"), str):
+            m = re.search(r'tell application (?:id )?"([^"]+)"', src["inline"])
+            return ("AppleScript · " + (m.group(1) if m else src["inline"].strip().splitlines()[0][:24]))[:40]
+        if kind == "shellScript":
+            args = a.get("shellArguments") or []
+            cmd = " ".join(str(x) for x in args if x != "-c")[:30] or str(a.get("executablePath", ""))
+            return ("shell · " + cmd)[:40]
+        if kind in ("keyPress", "keyCombo", "hidKey"):
+            return f"key {a.get('keycode', '')}".strip()
+    return "button"
+
+
+def element_kind(item):
+    return "button" if item.get("type") in RAW_BUTTON_TYPES else "widget"
+
+
+def _flags(item):
+    a = analyse([item])
+    return {"shell": a["shell"], "appleScript": a["appleScript"], "openUrl": a["openUrl"],
+            "network": a["network"], "apiKey": a["apiKey"]}
+
+
+def _thumb(item):
+    img = item.get("image")
+    if isinstance(img, dict):
+        if "systemName" in img:
+            return "sf:" + str(img["systemName"])
+        if "base64" in img:
+            return "img"
+    return None
+
+
+def _elements_cache_path():
+    from .paths import home_dir
+    return os.path.join(home_dir(), "cache", "preset-elements.json")
+
+
+def _library_stamp():
+    """Changes whenever a vendored preset file or this module changes."""
+    import hashlib
+    h = hashlib.sha1(str(os.path.getmtime(__file__)).encode())
+    for dirpath, dirs, files in os.walk(ROOT):
+        dirs.sort()
+        for f in sorted(files):
+            st = os.stat(os.path.join(dirpath, f))
+            h.update(f"{dirpath}/{f}:{st.st_size}:{int(st.st_mtime)}".encode())
+    return h.hexdigest()
+
+
+def list_elements(refresh=False):
+    """Unique elements across all presets (identical ones listed once, with
+    every preset that has them). Cached on disk: building it parses every
+    preset (a few seconds), reading the cache takes milliseconds."""
+    if _elements["list"] is not None and not refresh:
+        return _elements["list"]
+    stamp = _library_stamp()
+    try:
+        with open(_elements_cache_path(), encoding="utf-8") as f:
+            cached = json.load(f)
+        if cached.get("stamp") == stamp and not refresh:
+            _elements.update(list=cached["list"], by_id={k: tuple(v) for k, v in cached["by_id"].items()})
+            return _elements["list"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    import hashlib
+    out, by_sig, by_id = [], {}, {}
+    for p in list_presets():
+        if p.get("error"):
+            continue
+        try:
+            meta, walked = _resolved_walk(p["id"])
+        except (ValueError, OSError):
+            continue
+        for i, it in walked:
+            name = _element_name(it)
+            it.pop("__hint", None)
+            sig = hashlib.sha1(json.dumps(it, sort_keys=True).encode()).hexdigest()
+            if sig in by_sig:
+                e = by_sig[sig]
+                if p["name"] not in e["presets"]:
+                    e["presets"].append(p["name"])
+                continue
+            eid = f"{p['id']}:{i}"
+            t = it.get("type")
+            title = it.get("title") if isinstance(it.get("title"), str) else ""
+            e = {"id": eid, "name": name, "type": t, "kind": element_kind(it),
+                 "live": t in _LIVE_TYPES, "title": title.strip()[:40], "thumb": _thumb(it),
+                 "presets": [p["name"]], "flags": _flags(it),
+                 "count": len(it.get("items") or []) if t == "group" else None}
+            by_sig[sig] = e
+            by_id[eid] = (p["id"], i)
+            out.append(e)
+    # most widely used first; bare single characters (calculator keys) last
+    out.sort(key=lambda e: (-len(e["presets"]), len(e["name"]) <= 1, e["name"] in ("button", ""), e["name"].lower()))
+    _elements.update(list=out, by_id=by_id)
+    try:
+        path = _elements_cache_path()
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"stamp": stamp, "list": out, "by_id": by_id}, f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+    return out
+
+
+def element_item(eid):
+    """-> resolved MTMR item for an element id (raises KeyError)."""
+    if _elements["by_id"] is None:
+        list_elements()
+    pid, idx = _elements["by_id"][eid]
+    _, walked = _resolved_walk(pid)
+    for i, it in walked:
+        if i == idx:
+            it.pop("__hint", None)
+            return it
+    raise KeyError(eid)
+
+
+def element_button(eid):
+    it = element_item(eid)
+    align = it.get("align") if it.get("align") in ("left", "center", "right") else "center"
+    name = next((e["name"] for e in list_elements() if e["id"] == eid), describe_item(it))
+    return {"type": "mtmr", "label": name[:40], "align": align, "item": it,
+            "note": f"from MTMR-presets ({eid.split(':')[0]})"}
+
+
+def element_image(eid):
+    """PNG/JPEG bytes of the element's image, or None."""
+    img = element_item(eid).get("image")
+    if isinstance(img, dict) and "base64" in img:
+        try:
+            return base64.b64decode(img["base64"])
+        except ValueError:
+            return None
+    return None

@@ -50,8 +50,13 @@ URL watcher (only for browsers, only if a profile has URL patterns):
 tools/build_app.sh --install   # builds dist/TouchFlex.app, copies it to /Applications
 ```
 
-TouchFlex.app lives only in the menu bar (icon: three segments), with no Dock icon, even while the editor window is open. It bundles the engine and
+TouchFlex.app lives in the menu bar (icon: three segments). While the editor window is open it also has a Dock icon and shows in ⌘Tab;
+closing the editor removes both and frees the editor's web view. It bundles the engine and
 uses your `python3` (path recorded at build time), so no LaunchAgent is installed.
+
+Inside the app the engine runs AppleScript through `Contents/Helpers/touchflex-osa-helper` (the app binary run with `--osa-helper`), one long-lived process that keeps the
+scripts compiled and answers "which app is in front", instead of launching `osascript`/`lsappinfo` several times a
+second (≈1-5 ms per call instead of 40-80 ms of CPU).
 
 * **Launch:** starts the engine on 127.0.0.1:8765 and applies your profiles to MTMR.
   The editor opens in its own window the first time (menu: *Open Editor*).
@@ -124,8 +129,8 @@ After the first Apply, the source is `~/.touchflex/backup/original-items.json`, 
 ## Preset library, icons, logos, widgets, themes
 
 - **Presets.** All of [Toxblh/MTMR-presets](https://github.com/Toxblh/MTMR-presets) is vendored in `presets/`: 80 files from 70+ authors, public domain (Unlicense; commit in `presets/UPSTREAM_COMMIT`).
-  - The **Presets** button opens a gallery with screenshots and flags for shell commands, AppleScript, network widgets, API keys and external files.
-  - **Import as profile** adds a preset as a *disabled* profile, so you can review third-party scripts before binding it to apps. **Use for all other apps** makes it the fallback instead.
+  - The **Presets** button opens the presets taken apart into single elements: a *Buttons* and a *Widgets* tab (about 1,000 unique items; identical ones are listed once with every preset that has them), each flagged for shell commands, AppleScript, URLs and network use. **Add** puts one on the profile you're editing. Items that run shell commands ask first. The index is cached in `~/.touchflex/cache/`.
+  - *TouchFlex presets* (complete bars for one app) are on the third tab.
   - 78 of the 80 import cleanly. Two contain invalid JSON (`Alister_cutomtoolbar`, `lnugraha`) and are shown as broken.
   - Import fixes:
     - Image paths that point at the author's disk (e.g. `~/Pictures/mtmr/esc.png`) are found in the preset folder and embedded.
@@ -163,7 +168,18 @@ After the first Apply, the source is `~/.touchflex/backup/original-items.json`, 
   The meter shows the used width and warns when the centre area will scroll.
 - **Drag and drop** uses pointer events, so it's reliable in Brave, Chrome and Safari.
   - Drag items to reorder.
-  - Drag them between *left · pinned*, *centre · scrolls* and *right · pinned*; the drop marker is labelled.
+  - Drag them between *left · pinned*, *centre · scrolls* and *right · pinned*; the drop marker is labelled. Dropping in the middle makes an item scrollable, dropping on a side makes it fixed.
+- **Fixed or scrollable.** Every button and widget has *Scrolling: Fixed / Scrollable*. Fixed items stay in place (MTMR's pinned groups); scrollable items sit in the middle area, which you swipe to scroll. Defaults: buttons are fixed, widgets are scrollable. A fixed item in the middle is pinned beside the scroll area: on its left, or on its right if it comes after every scrollable item. If a profile's fixed items are wider than the bar, its fixed middle items scroll instead, with a warning. In the preview a blue underline means fixed and orange means scrollable.
+- **Presets (several Touch Bars per app).** Each profile starts with one preset. **+ Add preset** (above the Touch Bar preview) adds a copy of the preset you're viewing, up to 8. The first time, it also puts a **Preset toggle** (your MTMR default preset's rainbow Apple; its *Show number* option adds a "2/3" label) after Esc in every preset. Tapping it on the Touch Bar shows the next preset: 1 → 2 → 3 → 1. It calls `POST /api/presets/cycle` on the local TouchFlex server, which re-applies `items.json`; MTMR reloads it in well under a second. In the editor, click a preset to edit it, rename it, *Show on Touch Bar*, or delete it; *on bar* marks the live one. The toggle is also in the Widgets palette and can take your own icon.
+- **Widget look.** Select a widget to get a *Look* section with what that widget lets you change: label, icon (plus size and colour), background colour and border. The clock, battery, network, weather, currency and pomodoro take an icon, background and border. Esc, Delete, Sleep and Exit also take a label. DnD, Dark Mode, Night Shift, music and input source take a background and border, but swap in their own icon. CPU takes an icon and border, but colours its own background by load. TouchFlex's cards and tab widgets take a colour. The dock and calendar can't be styled, because MTMR doesn't treat them as buttons. Preset items get background and border for the same set of types.
+- **Text tools** (palette tab *Text*):
+  - **Text suggestions** works like QuickType. It shows corrections and completions for the word you're typing, from macOS's spell checker; tap one to replace the word. Apple's own QuickType bar can't appear on MTMR's bar, because macOS only gives it to the app you're typing in.
+  - It needs TouchFlex under *Privacy & Security › Accessibility*. The widget's settings show the status and an *Allow Accessibility…* button. Each rebuild of the ad-hoc-signed app may need that permission granted again.
+  - TouchFlex reads only the 48 characters before the cursor, ~4 times a second, and only while a profile with the widget is in front. It skips password fields and writes only the suggestions to disk.
+  - **Type text** buttons and actions type an emoji or snippet into the app in front: 😂 👍 ❤️ 🙏 🎉 🔥 ✅ 😊, or your own text. There's also the Emoji & Symbols picker. The server only types texts that are configured on your buttons.
+  - Editing shortcuts: copy, cut, paste, paste as plain text, undo/redo, select all, bold/italic/underline, find/next/previous/replace, check spelling, word and line navigation and selection, delete word, delete to line start, forward delete, indent/outdent, toggle comment, new line without sending.
+- **Long press on widgets.** Widgets built on MTMR's button class can run an action on long press (one-click: Lock screen, Screen saver, Sleep, Sleep display). Sliders, the app dock, the calendar and groups can't, because MTMR doesn't run actions on them.
+- **Palette search** finds buttons across every category and app palette (e.g. "screenshot"). *Screenshot & System* has screenshot buttons that use macOS's own shortcuts (area or screen, to the clipboard or a file, plus the ⇧⌘5 toolbar), so MTMR needs no Screen Recording permission.
   - Drag palette items straight onto the bar.
   - Drag an item's **right edge** to resize it; double-click the edge for auto width.
   - Keyboard: Alt+←/→ moves the selected item, Delete removes it.
@@ -196,9 +212,9 @@ How it works:
   - Artwork is downloaded from Spotify's image server (`i.scdn.co` only); Apple Music artwork is read locally.
   - Spotify's AppleScript has no "liked" property, so its heart sends Spotify's own ⌥⇧B shortcut, which needs Accessibility.
   - **Spotify is not installed on the dev Mac, so its scripts are unverified.** The Music, Brave, Chrome and Safari scripts compile against those apps' dictionaries.
-- **YouTube** works in a normal tab or as an installed web app (e.g. `com.brave.Browser.app.…`); TouchFlex finds the window that's showing YouTube. Without JavaScript the card still shows the title and thumbnail, but no time, progress or like state. It needs the browser's *Allow JavaScript from Apple Events*:
-  - Brave/Chrome: View › Developer.
-  - Safari: Develop menu.
+- **YouTube** works in a normal tab or as an installed web app (e.g. `com.brave.Browser.app.…`); TouchFlex finds the window that's showing YouTube. Without JavaScript the card still shows the title and thumbnail, but no time, progress or like state; its time slot cycles through "Turn on Allow JS / View › Developer ›". It needs the browser's *Allow JavaScript from Apple Events*. This is a menu item, separate from the normal JavaScript setting in Settings:
+  - Brave/Chrome: in the menu bar, View › Developer › Allow JavaScript from Apple Events.
+  - Safari: Settings › Advanced › Show features for web developers, then Develop › Allow JavaScript from Apple Events.
 
   The thumbnail comes from `i.ytimg.com`.
 - **Claude usage.** In the Claude usage widget's settings, press *Connect Claude Code*. This adds a `statusLine` to `~/.claude/settings.json` (backed up first; it never replaces an existing status line). Claude Code then passes its documented `rate_limits` data to `touchflex/claude_statusline.py`, which keeps only the percentages and reset times.
@@ -351,3 +367,9 @@ scripts/          install.sh, uninstall.sh, run_tests.sh
 tools/            build-mtmr-validator.sh + mtmr-parse harness (MTMR's real parser), build_icon_library.py
 tests/            unit, writer (kqueue), API/security, watcher, presets, icon, tab, card/palette tests (115)
 ```
+
+## CPU and memory notes
+
+- **Shared items.** MTMR 0.28 creates a new item each time one comes back on screen. Its brightness slider, clock, Do Not Disturb, Night Shift and dark-mode widgets start a repeating timer that is never stopped, so every re-creation leaked a timer. The brightness one makes a synchronous DisplayServices call on MTMR's main thread every 0.5 s. After a few days of app switching, MTMR sat at ~15% CPU and ~280 MB. TouchFlex now writes an item that is identical in several profiles **once**, matching all their apps, so MTMR keeps one instance while you move between them (the default setup goes from 166 to ~110 items). The leak still happens when you switch between profiles whose versions of a widget differ, e.g. different widths; giving them the same settings avoids it, and restarting MTMR clears leaked timers.
+- **Cards.** A now-playing or Claude-usage card is refreshed every second while its profile is on screen, immediately when its app comes to the front, and every 15 s (players) or 30 s (usage) otherwise.
+- **Editor.** Closing the editor window frees its web view. In a browser tab, the editor stops polling while the tab is hidden.

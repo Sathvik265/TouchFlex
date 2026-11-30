@@ -4,7 +4,8 @@
 const $ = (id) => document.getElementById(id);
 const S = { store: null, status: null, sel: null, btn: null, apps: { running: [], installed: [] },
             palette: null, palTab: "Navigation", saveTimer: null, problems: [], overrides: {}, watch: {},
-            icons: { preset: [], sf: [] }, sfSet: new Set(), presets: null, iconTab: "SF Symbols", iconCb: null };
+            icons: { preset: [], sf: [] }, sfSet: new Set(), presets: null, iconTab: "SF Symbols", iconCb: null,
+            layout: {}, palQuery: "", elements: null, presetTab: "Buttons", presetShown: 120, editPreset: {} };
 
 // Colour themes: applied to every button of the open profile (MTMR can set a
 // button's background, border and - via TouchFlex re-rendering - SF icon colour;
@@ -25,6 +26,11 @@ const FRIENDLY = { staticButton: "button", appleScriptTitledButton: "⌥ script"
   timeButton: "12:34", exitTouchbar: "✕", close: "✕", group: "▸ group", escape: "esc", delete: "del",
   brightnessDown: "☀−", brightnessUp: "☀+", volumeDown: "🔉", volumeUp: "🔊", mute: "🔇", play: "⏯", next: "⏭", previous: "⏮",
   illuminationUp: "⌨+", illuminationDown: "⌨−", volume: "🔊", brightness: "☀", swipe: "⇆ swipe" };
+// raw MTMR item types whose background/border MTMR applies and keeps (mirrors schema.RAW_LOOK_TYPES)
+const RAW_LOOK_TYPES = new Set(["staticButton", "escape", "delete", "brightnessDown", "brightnessUp", "volumeDown", "volumeUp",
+  "mute", "play", "next", "previous", "illuminationUp", "illuminationDown", "sleep", "displaySleep", "exitTouchbar", "close",
+  "timeButton", "battery", "network", "weather", "yandexWeather", "currency", "pomodoro", "music", "dnd", "darkMode", "nightShift",
+  "inputsource", "appleScriptTitledButton", "shellScriptTitledButton"]);
 const CUSTOM_BUTTON_TYPES = new Set(["staticButton", "appleScriptTitledButton", "shellScriptTitledButton", "escape", "delete",
   "brightnessDown", "brightnessUp", "volumeDown", "volumeUp", "mute", "play", "next", "previous", "illuminationUp",
   "illuminationDown", "sleep", "displaySleep", "exitTouchbar", "close"]);
@@ -111,7 +117,26 @@ async function api(path, opts = {}) {
   if (!r.ok) { const e = new Error(data.error || r.statusText); e.problems = data.problems || []; throw e; }
   return data;
 }
-const profile = () => S.store?.profiles.find((p) => p.id === S.sel);
+// A profile can hold several Touch Bar presets: `buttons` is preset 1,
+// `morePresets` 2..n, `activePreset` the one on the bar. The editor edits one
+// preset at a time; profile() returns a view whose `buttons` is that preset's,
+// so the rest of the editor works unchanged. Compare profiles by id, not object.
+const realProfile = () => S.store?.profiles.find((p) => p.id === S.sel);
+function presetCount(p) { return 1 + (p?.morePresets?.length || 0); }
+function editIndex(p) {
+  p = p?.__real || p; if (!p) return 0;
+  return Math.min(S.editPreset[p.id] ?? (p.activePreset || 0), presetCount(p) - 1);
+}
+function profile() {
+  const p = realProfile(); if (!p) return p;
+  const k = editIndex(p);
+  if (!k) return p;
+  const alt = p.morePresets[k - 1];
+  return new Proxy(p, {
+    get: (t, key) => (key === "buttons" ? alt.buttons : key === "__real" ? t : t[key]),
+    set: (t, key, v) => { if (key === "buttons") alt.buttons = v; else t[key] = v; return true; },
+  });
+}
 function uid(prefix, existing) {
   let i = 1; while (existing.has(`${prefix}${i}`)) i++; return `${prefix}${i}`;
 }
@@ -136,7 +161,7 @@ async function save() {
     const r = await api("/api/profiles", { method: "PUT", body: JSON.parse(sent) });
     const back = JSON.stringify(r.store);
     if (back !== sent && JSON.stringify(S.store) === sent) { S.store = r.store; render(); }
-    S.widths = r.widths; S.problems = [];
+    S.widths = r.widths; if (r.layout) S.layout = r.layout; S.problems = [];
     renderProblems();
   } catch (e) {
     S.problems = e.problems.length ? e.problems : [e.message];
@@ -146,7 +171,7 @@ async function save() {
 async function refresh() {
   const st = await api("/api/state");
   S.store = st.store; S.status = st.status; S.overrides = st.overrides; S.watch = st.watch;
-  S.state = st.state; S.lastError = st.lastError;
+  S.state = st.state; S.lastError = st.lastError; S.layout = st.layout || {};
   if (!S.sel || !profile()) S.sel = S.store.profiles[0]?.id || null;
   render();
 }
@@ -315,9 +340,73 @@ function renderEditor() {
   p.matchUrlPatterns.forEach((u, i) => uchips.append(el("span", { class: "chip" }, el("code", { text: u }),
     el("button", { "aria-label": `Remove ${u}`, text: "✕", onclick: () => { p.matchUrlPatterns.splice(i, 1); changed(); } }))));
   renderLook(p);
+  renderPresetBar(p.__real || p);
   if (S.palProfile !== p.id) renderPalette();
   renderStrip(p);
   renderInspector(p);
+}
+
+// ---- Touch Bar presets (several bars per profile, switched by the 🍎 toggle) ----
+function presetNames(p) { return [p.presetName || "Preset 1", ...(p.morePresets || []).map((m, i) => m.name || `Preset ${i + 2}`)]; }
+function renderPresetBar(p) {
+  const bar = $("preset-bar"); bar.replaceChildren();
+  const names = presetNames(p), k = editIndex(p), live = p.activePreset || 0;
+  bar.append(el("span", { class: "muted", text: "Presets:" }));
+  names.forEach((n, i) => bar.append(el("button", { class: `ptab ${i === k ? "sel" : ""}`, type: "button", "aria-pressed": String(i === k),
+    title: i === live ? "This preset is on the Touch Bar" : "Edit this preset",
+    onclick: () => { S.editPreset[p.id] = i; S.btn = null; render(); } }, n, i === live && names.length > 1 ? el("span", { class: "badge live", text: "on bar" }) : null)));
+  if (names.length < 8) bar.append(el("button", { class: "small ghost", type: "button", text: "+ Add preset",
+    title: "Adds a copy of the preset you are viewing; the 🍎 toggle button switches between presets on the Touch Bar", onclick: () => addPreset(p) }));
+  if (names.length > 1) {
+    bar.append(el("input", { class: "pname-input", value: names[k], maxlength: "30", "aria-label": "Preset name",
+      onchange: (e) => { const v = e.target.value.trim() || `Preset ${k + 1}`; if (k) p.morePresets[k - 1].name = v; else p.presetName = v; changed(); } }));
+    if (k !== live) bar.append(el("button", { class: "small", type: "button", text: "Show on Touch Bar", onclick: () => showPreset(p, k) }));
+    bar.append(el("button", { class: "small danger", type: "button", text: "Delete preset", onclick: () => deletePreset(p, k) }));
+  }
+  const tog = [p.buttons, ...(p.morePresets || []).map((m) => m.buttons)].some((bs) => bs.some((b) => b.widget === "presetToggle"));
+  $("tbpreset-hint").textContent = names.length > 1
+    ? (tog ? "Tap the 🍎 toggle on the Touch Bar to go to the next preset (after the last one it goes back to the first)."
+      : "Add the “Preset toggle” widget (Widgets tab) to switch presets from the Touch Bar.")
+    : "";
+}
+function toggleButton() {
+  return { type: "widget", widget: "presetToggle", label: "", align: "left", scroll: "fixed", params: { showNumber: false } };
+}
+function addPreset(p) {
+  const k = editIndex(p);
+  const src = k ? p.morePresets[k - 1].buttons : p.buttons;
+  p.morePresets = p.morePresets || [];
+  const all = [p.buttons, ...p.morePresets.map((m) => m.buttons)];
+  let added = false;
+  if (!all.some((bs) => bs.some((b) => b.widget === "presetToggle"))) {
+    // first extra preset: put a toggle in every preset (after Esc), so you can always switch back
+    for (const bs of all) {
+      const at = bs.findIndex((b) => !(b.widget === "escape" || b.item?.type === "escape"));
+      const t = toggleButton(); t.id = uid("b", new Set(bs.map((x) => x.id)));
+      bs.splice(at < 0 ? bs.length : at, 0, t);
+    }
+    added = true;
+  }
+  p.morePresets.push({ name: `Preset ${p.morePresets.length + 2}`, buttons: clone(src) });
+  S.editPreset[p.id] = p.morePresets.length; S.btn = null; changed();
+  toast(`Added ${p.morePresets.at(-1).name} (a copy of ${presetNames(p)[k]}).` + (added ? " A 🍎 toggle button was added to switch presets on the Touch Bar." : ""));
+}
+async function deletePreset(p, k) {
+  const names = presetNames(p);
+  if (!(await confirmDialog(`Delete ${names[k]}?`, "Its buttons are removed. Other presets are kept.", "Delete"))) return;
+  if (k === 0) { const first = p.morePresets.shift(); p.buttons = first.buttons; p.presetName = first.name; }
+  else p.morePresets.splice(k - 1, 1);
+  const live = p.activePreset || 0;
+  p.activePreset = live === k ? 0 : live > k ? live - 1 : live;
+  S.editPreset[p.id] = Math.max(0, k - 1); S.btn = null; changed();
+}
+async function showPreset(p, k) {
+  clearTimeout(S.saveTimer); await save();
+  try {
+    const r = await api("/api/presets/cycle", { method: "POST", body: { profile: p.id, to: k } });
+    S.store = r.store; S.layout = r.layout || S.layout; render();
+    toast(r.paused ? `${presetNames(p)[k]} will show after you press Apply now` : `${presetNames(p)[k]} is on the Touch Bar`);
+  } catch (e) { toast(e.message, true); }
 }
 
 function bindRange(id, value, fmt) {
@@ -344,7 +433,7 @@ function renderLook(p) {
   fb.onclick = async () => {
     if ((p.matchBundleIds.length || p.matchUrlPatterns.length) &&
         !(await confirmDialog("Use as fallback?", "A fallback shows for every app that has no profile, so this profile's app and URL bindings will be removed.", "Make fallback"))) return;
-    for (const q of S.store.profiles) if (q !== p && q.fallback) q.fallback = false;
+    for (const q of S.store.profiles) if (q.id !== p.id && q.fallback) q.fallback = false;
     p.fallback = true; p.enabled = true; p.matchBundleIds = []; p.matchUrlPatterns = []; changed();
   };
 }
@@ -392,65 +481,91 @@ function renderIcons() {
 }
 
 // ---- preset library ---------------------------------------------------------
+// The community presets broken into single buttons and widgets (added one at a
+// time to the profile you are editing), plus TouchFlex's own app presets.
 async function openPresets() {
-  if (!S.presets) {
-    try { const r = await api("/api/presets"); S.presets = r.presets; S.builtin = r.builtin || []; $("preset-source").textContent = r.source; }
-    catch (e) { toast(e.message, true); return; }
+  $("dlg-presets").showModal();
+  if (!S.elements) {
+    $("preset-grid").replaceChildren(el("p", { class: "muted", text: "Loading the preset library…" }));
+    try {
+      const e = await api("/api/preset-elements");
+      S.builtin = e.builtin || []; S.elements = e.elements; S.elementSource = e.source; S.presetCount = e.presetCount;
+    } catch (err) { toast(err.message, true); return; }
   }
-  renderPresets(); $("dlg-presets").showModal();
+  S.presetShown = 120; renderPresets();
 }
+const EL_TEXT = { escape: "esc", delete: "del", exitTouchbar: "✕", close: "✕", timeButton: "12:34", battery: "🔋", cpu: "CPU",
+  dock: "▣▣▣", volume: "🔊━━", brightness: "☀━━", weather: "☁ 12°", yandexWeather: "☁ 12°", currency: "$→€", music: "♪",
+  group: "▸ group", network: "↑↓", pomodoro: "🍅", inputsource: "EN", dnd: "☾", darkMode: "◐", nightShift: "☀︎", sleep: "☕",
+  displaySleep: "☕", mute: "🔇", play: "⏯", next: "⏭", previous: "⏮", volumeUp: "🔊+", volumeDown: "🔉", brightnessUp: "☀+",
+  brightnessDown: "☀−", illuminationUp: "⌨+", illuminationDown: "⌨−", upnext: "📅", appleScriptTitledButton: "⌥ live",
+  shellScriptTitledButton: "$ live", swipe: "⇆" };
 function renderPresets() {
   const q = $("preset-search").value.trim().toLowerCase();
-  const grid = $("preset-grid"); grid.replaceChildren();
-  const bl = (S.builtin || []).filter((b) => !q || (b.name + " " + b.description).toLowerCase().includes(q));
-  if (bl.length) {
-    grid.append(el("h4", { class: "full-row", text: "TouchFlex presets" }));
+  const els = S.elements || [];
+  const count = (k) => els.filter((e) => e.kind === k).length;
+  const tabs = $("preset-tabs");
+  tabs.replaceChildren(...[["Buttons", count("button")], ["Widgets", count("widget")], ["TouchFlex presets", (S.builtin || []).length]].map(([t, n]) =>
+    el("button", { role: "tab", "aria-selected": String(S.presetTab === t), text: `${t} (${n})`,
+      onclick: () => { S.presetTab = t; S.presetShown = 120; renderPresets(); } })));
+  const grid = $("preset-grid"); grid.replaceChildren(); grid.classList.toggle("el-grid", S.presetTab !== "TouchFlex presets");
+  const p = profile();
+  if (S.presetTab === "TouchFlex presets") {
+    $("preset-hint").textContent = "Complete Touch Bars made for one app. Adding one creates (or replaces) that app's profile.";
+    const bl = (S.builtin || []).filter((b) => !q || (b.name + " " + b.description).toLowerCase().includes(q));
     for (const b of bl) {
-      const prev = el("div", { class: "shot-live" });
       grid.append(el("div", { class: "preset builtin" },
         el("h4", { text: b.name }), el("div", { class: "meta", text: b.description }),
         el("div", { class: "flags" }, ...b.binds.map((x) => el("span", { class: "flag", text: appName(x) || x }))),
         el("div", { class: "row" }, el("button", { class: "small primary", text: "Add / replace for this app", onclick: () => installBuiltin(b) }))));
     }
-    grid.append(el("h4", { class: "full-row", text: "Community presets (MTMR-presets)" }));
+    if (!bl.length) grid.append(el("p", { class: "muted", text: "No presets match." }));
+    return;
   }
-  const list = S.presets.filter((p) => !q || [p.name, p.author, ...(p.types || [])].join(" ").toLowerCase().includes(q));
-  for (const p of list) {
+  const kind = S.presetTab === "Buttons" ? "button" : "widget";
+  const list = els.filter((e) => e.kind === kind && (!q || [e.name, e.type, e.title, FRIENDLY[e.type] || "", ...e.presets].join(" ").toLowerCase().includes(q)));
+  $("preset-hint").textContent = `${list.length} ${kind}s taken apart from ${S.presetCount || "the"} community presets (${S.elementSource || "MTMR-presets"}, public domain). ` +
+    (p ? `Add puts one on “${p.name}”; then set its position and Fixed/Scrollable in the editor.` : "Select a profile first.") +
+    " Items that run shell commands or AppleScript are marked; review them before applying.";
+  for (const e of list.slice(0, S.presetShown)) {
+    let face;
+    if (e.thumb === "img") face = el("img", { alt: "", loading: "lazy", draggable: "false", src: `/api/preset-elements/image?id=${encodeURIComponent(e.id)}` });
+    else if (e.thumb?.startsWith("sf:")) face = el("img", { alt: "", loading: "lazy", draggable: "false", src: `/api/render/sf?${new URLSearchParams({ name: e.thumb.slice(3), size: "15", color: "#ffffff" })}` });
+    const label = e.title || (face ? "" : EL_TEXT[e.type] || e.name);
+    const f = e.flags || {};
     const flags = [];
-    if (p.error) flags.push(el("span", { class: "flag risk", text: "broken JSON" }));
-    if (p.shell) flags.push(el("span", { class: "flag risk", text: `${p.shell} shell`, title: "Runs shell commands when tapped or on a timer" }));
-    if (p.appleScript) flags.push(el("span", { class: "flag", text: `${p.appleScript} AppleScript` }));
-    if (p.network?.length) flags.push(el("span", { class: "flag net", text: `network: ${p.network.join(", ")}` }));
-    if (p.apiKey) flags.push(el("span", { class: "flag net", text: "API key" }));
-    if (p.externalFiles) flags.push(el("span", { class: "flag", text: `${p.externalFiles} file refs` }));
-    for (const t of ["dock", "weather", "currency", "pomodoro", "music", "group", "swipe"]) if (p.types?.includes(t)) flags.push(el("span", { class: "flag", text: t }));
-    grid.append(el("div", { class: "preset" },
-      p.screenshot ? el("img", { class: "shot", alt: `${p.name} screenshot`, loading: "lazy", src: `presets/${p.screenshot.split("/").map(encodeURIComponent).join("/")}` })
-        : el("div", { class: "noshot", text: "no screenshot" }),
-      el("h4", { text: p.name }),
-      el("div", { class: "meta", text: p.error ? p.error : `${p.items} items · ${p.file}` }),
-      el("div", { class: "flags" }, ...flags),
-      p.error ? null : el("div", { class: "row" },
-        el("button", { class: "small", text: "Import as profile", onclick: () => importPreset(p, "new") }),
-        el("button", { class: "small ghost", text: "Use for all other apps", onclick: () => importPreset(p, "fallback") }))));
+    if (f.shell) flags.push(el("span", { class: "flag risk", text: "shell" }));
+    if (f.appleScript) flags.push(el("span", { class: "flag", text: "AppleScript" }));
+    if (f.openUrl) flags.push(el("span", { class: "flag", text: "opens URL" }));
+    if (f.network?.length) flags.push(el("span", { class: "flag net", text: "network" }));
+    if (e.live) flags.push(el("span", { class: "flag", text: "live" }));
+    grid.append(el("div", { class: "el-card" },
+      el("span", { class: "el-face" }, face, label ? el("span", { text: label }) : null),
+      el("div", { class: "el-meta" }, el("b", { text: e.name, title: e.name }),
+        el("small", { text: `${FRIENDLY[e.type] || e.type}${e.count ? ` · ${e.count} items` : ""} · ${e.presets.slice(0, 2).join(", ")}${e.presets.length > 2 ? ` +${e.presets.length - 2}` : ""}`, title: e.presets.join(", ") }),
+        flags.length ? el("div", { class: "flags" }, ...flags) : null),
+      el("button", { class: "small", text: "Add", disabled: !p, onclick: () => addElement(e) })));
   }
-  if (!list.length) grid.append(el("p", { class: "muted", text: "No presets match." }));
+  if (list.length > S.presetShown) grid.append(el("div", { class: "full-row row" },
+    el("button", { class: "small ghost", text: `Show ${Math.min(240, list.length - S.presetShown)} more of ${list.length - S.presetShown}`,
+      onclick: () => { S.presetShown += 240; renderPresets(); } })));
+  if (!list.length) grid.append(el("p", { class: "muted full-row", text: `No ${kind}s match.` }));
+}
+async function addElement(e) {
+  const p = profile(); if (!p) return;
+  if (e.flags?.shell && !(await confirmDialog(`Add “${e.name}”?`, "This element runs shell commands written by a third party (when tapped or on a timer). " +
+      "Review it (select it → MTMR item JSON) before you press Apply now.", "Add"))) return;
+  try {
+    const r = await api(`/api/preset-elements/item?id=${encodeURIComponent(e.id)}`);
+    addButton(p, r.button);
+    toast(`Added “${e.name}” to ${p.name}`);
+  } catch (err) { toast(err.message, true); }
 }
 async function installBuiltin(b) {
   try {
     const r = await api("/api/presets/builtin", { method: "POST", body: { id: b.id } });
     S.store = r.store; S.sel = r.profileId; S.btn = null; $("dlg-presets").close(); render(); renderPalette();
     showWarnings(r.notes, `${b.name} added. Press Apply now to put it on the Touch Bar.`);
-  } catch (e) { toast(e.message, true); }
-}
-async function importPreset(p, mode) {
-  if (p.shell && !(await confirmDialog(`Import ${p.name}?`, `This preset runs ${p.shell} shell command(s) written by a third party. ` +
-      (mode === "fallback" ? "It will become active for every app without a profile after you press Apply now. " : "It is imported disabled. ") +
-      "Review its items (select a button → MTMR item JSON) before applying.", "Import"))) return;
-  try {
-    const r = await api("/api/presets/import", { method: "POST", body: { id: p.id, mode } });
-    S.store = r.store; S.sel = r.profileId; S.btn = null; $("dlg-presets").close(); render();
-    showWarnings(r.warnings, mode === "fallback" ? `Imported ${p.name} as the fallback. Press Apply now to use it.` : `Imported ${p.name} (disabled). Bind it to apps, enable it, then Apply.`);
   } catch (e) { toast(e.message, true); }
 }
 function showWarnings(warnings, okText) {
@@ -494,7 +609,8 @@ function renderStrip(p) {
     selected: S.btn,
     onSelect: (i) => { S.btn = i; render(); },
     onMeasure: (w, scrolls) => {
-      $("strip-meta").textContent = `${p.buttons.length} items · ${w} / ${TB.W} pt` + (scrolls ? " · centre area scrolls on the Touch Bar" : "");
+      const over = S.layout?.[p.id]?.overflow ? " · fixed items don't fit, so the middle ones scroll" : "";
+      $("strip-meta").textContent = `${p.buttons.length} items · ${w} / ${TB.W} pt` + (scrolls ? " · middle area scrolls on the Touch Bar" : "") + over;
     },
   });
   strip.querySelectorAll(":scope > .tbz > .tbi").forEach((node) => {
@@ -534,13 +650,14 @@ function syncWidthControls(w) {
 }
 function addButton(p, b, index = p.buttons.length) {
   b = clone(b); b.id = uid("b", new Set(p.buttons.map((x) => x.id)));
-  b.label ??= ""; b.align ??= "center";
+  b.label ??= ""; b.align ??= "center"; b.scroll ??= defaultScroll(b);
   p.buttons.splice(index, 0, b); S.btn = index; changed();
 }
 function describe(b) {
   if (b.type === "mtmr") return `${b.label || b.item.type} — MTMR ${b.item.type}`;
   const a = b.action || {};
-  const what = { keyCombo: a.combo, media: `media: ${a.key}`, shell: "shell", appleScript: "AppleScript", openUrl: a.url, none: "no action" }[a.kind];
+  const what = { keyCombo: a.combo, media: `media: ${a.key}`, shell: "shell", appleScript: "AppleScript", openUrl: a.url,
+    typeText: `types “${a.text}”`, none: "no action" }[a.kind];
   if (b.type === "widget") return `widget: ${b.widget}`;
   if (b.type === "volume" || b.type === "brightness") return `${b.type} slider`;
   return `${b.label || b.icon?.value || "button"} — ${what || b.type}`;
@@ -579,18 +696,33 @@ function renderPalette() {
     tabs.append(el("button", { role: "tab", "aria-selected": String(S.palTab === name), text: name === "__app" ? S.palApp : name,
       class: name === "__app" ? "app-tab" : "", onclick: () => { S.palTab = name; renderPalette(); } }));
   }
-  const items = S.palTab === "__app" ? S.palette.apps[S.palApp].items : cats[S.palTab];
+  const q = S.palQuery.trim().toLowerCase();
+  tabs.hidden = !!q;
+  let items;
+  if (q) {
+    // search every category and every app palette
+    const all = [], seen = new Set();
+    const pool = [...Object.entries(cats).map(([c, list]) => [c, list]),
+      ...Object.entries(S.palette?.apps || {}).map(([n, a]) => [n, a.items])];
+    for (const [cat, list] of pool) for (const [label, item] of list) {
+      const detail = palDetail(item);
+      const key = label + "|" + JSON.stringify(item);
+      if (seen.has(key) || !`${label} ${detail}`.toLowerCase().includes(q)) continue;
+      seen.add(key); all.push([label, item, cat]);
+    }
+    items = all;
+  } else items = S.palTab === "__app" ? S.palette.apps[S.palApp].items : cats[S.palTab];
   const pal = $("palette"); pal.replaceChildren();
   const saved = TB.scale; TB.scale = 0.8;
-  for (const [label, item] of items) {
+  for (const [label, item, cat] of items) {
     const spec = itemSpec({ ...clone(item), label: item.label ?? "" }, p);
     const face = itemNode(spec, false); face.querySelector(".rs")?.remove(); face.removeAttribute("tabindex");
-    const detail = item.action?.combo || item.action?.key || (item.widget === "player" ? `${item.params.source} · ${item.params.control}` :
-      item.widget ? `${item.widget}${item.params?.source ? " · " + item.params.source : ""}` : item.action?.kind || item.type);
+    const detail = palDetail(item);
     const node = el("div", { class: "pal", tabindex: "0", role: "button", title: "Drag onto the Touch Bar, or click to add at the end",
       onclick: () => { if (!TB.justDragged && profile()) addButton(profile(), item); },
       onkeydown: (e) => { if (e.key === "Enter") profile() && addButton(profile(), item); } },
-      el("span", { class: "pal-face" }, face), el("span", { class: "pal-label" }, label, el("small", { text: detail })));
+      el("span", { class: "pal-face" }, face), el("span", { class: "pal-label" }, label, el("small", { text: detail }),
+        cat ? el("small", { class: "pal-cat", text: cat }) : null));
     node.addEventListener("pointerdown", (e) => {
       if (!profile()) return;
       Drag.start(e, { source: "palette", strip: $("strip"), onDrop: (target) => {
@@ -600,7 +732,13 @@ function renderPalette() {
     });
     pal.append(node);
   }
+  if (!items.length) pal.append(el("p", { class: "muted", text: q ? "Nothing matches. The Preset library has ~1000 more buttons and widgets." : "Nothing here." }));
   TB.scale = saved;
+}
+function palDetail(item) {
+  if (item.action?.kind === "typeText") return `types ${item.action.text}`;
+  return item.action?.combo || item.action?.key || (item.widget === "player" ? `${item.params.source} · ${item.params.control}` :
+    item.widget ? `${item.widget}${item.params?.source ? " · " + item.params.source : ""}` : item.action?.kind || item.type);
 }
 
 // ---- inspector --------------------------------------------------------------
@@ -613,12 +751,38 @@ function select(value, options, onchange) {
   for (const [v, t] of options) s.append(el("option", { value: v, text: t, selected: v === value }));
   return s;
 }
+// One-click actions (system shortcuts / stock commands; nothing needs extra permissions)
+const QUICK_ACTIONS = [
+  ["Lock screen", { kind: "keyCombo", combo: "ctrl+cmd+q" }],
+  ["Screen saver", { kind: "shell", command: "open -b com.apple.ScreenSaver.Engine" }],
+  ["Sleep", { kind: "shell", command: "pmset sleepnow" }],
+  ["Sleep display", { kind: "shell", command: "pmset displaysleepnow" }],
+];
+// MTMR runs actions only on items built on its button class (mirrors schema.supports_long_press)
+const NO_ACTION_RAW = new Set(["volume", "brightness", "dock", "upnext", "group", "swipe", "codexToday", "codexQuota"]);
+const NO_ACTION_WIDGETS = new Set(["dock", "upnext", "textSuggest"]);
+const OWN_LONG_PRESS = { music: "next track", pomodoro: "start/stop the break" };
+function longPressControls(b, upd) {
+  const t = b.type === "widget" ? b.widget : b.item?.type;
+  if (b.type === "widget" ? NO_ACTION_WIDGETS.has(t) : NO_ACTION_RAW.has(t))
+    return t === "textSuggest" ? [] : [el("h4", { class: "full", text: "On long press" }),
+      el("p", { class: "hint full", text: `MTMR can't run actions on a ${t} (it isn't a button), so it has no long press.` })];
+  const own = OWN_LONG_PRESS[t];
+  return [el("h4", { class: "full", text: "On long press" }),
+    ...(own ? [el("p", { class: "hint full", text: `This widget already uses long press for ${own}; an action here runs as well.` })] : []),
+    ...actionEditor(b.longAction || { kind: "none" }, (a) => upd({ longAction: a }))];
+}
 function actionEditor(a, set) {
   const kinds = [["none", "No action"], ["keyCombo", "Key combo"], ["media", "Media / HID key"], ["shell", "Shell command"],
-    ["appleScript", "AppleScript"], ["openUrl", "Open URL"]];
+    ["appleScript", "AppleScript"], ["openUrl", "Open URL"], ["typeText", "Type text (emoji, snippet)"]];
+  const quick = el("div", { class: "row quick-acts" }, el("span", { class: "hint", text: "Quick:" }),
+    ...QUICK_ACTIONS.map(([label, act]) => el("button", { class: "small ghost", type: "button", text: label,
+      "aria-pressed": String(JSON.stringify(a) === JSON.stringify(act)), onclick: () => set(clone(act)) })));
   const out = [...field("Action", select(a.kind, kinds, (k) => set(k === "none" ? { kind: "none" } :
     k === "keyCombo" ? { kind: k, combo: "cmd+c" } : k === "media" ? { kind: k, key: "play" } :
-    k === "shell" ? { kind: k, command: "" } : k === "appleScript" ? { kind: k, script: "" } : { kind: k, url: "https://" })))];
+    k === "shell" ? { kind: k, command: "" } : k === "appleScript" ? { kind: k, script: "" } :
+    k === "typeText" ? { kind: k, text: "🙂" } : { kind: k, url: "https://" }))),
+    ...field("", quick)];
   if (a.kind === "keyCombo") {
     const rec = input(a.combo, (v) => set({ kind: "keyCombo", combo: v.trim().toLowerCase() }),
       { class: "combo-rec", placeholder: "cmd+shift+]", "aria-label": "Key combo; focus and press keys to record" });
@@ -638,6 +802,9 @@ function actionEditor(a, set) {
   } else if (a.kind === "appleScript") {
     const ta = el("textarea", { spellcheck: "false", onchange: (e) => set({ kind: "appleScript", script: e.target.value }) }); ta.value = a.script || "";
     out.push(el("label", { class: "full", text: "AppleScript run by MTMR (controlling another app triggers an Automation prompt for MTMR)." }), el("div", { class: "full" }, ta));
+  } else if (a.kind === "typeText") {
+    out.push(...field("Text", input(a.text, (v) => set({ kind: "typeText", text: v }), { maxlength: "200", placeholder: "🙂 or any text" })),
+      el("div", { class: "full" }, accessBox("Typed into the app in front by TouchFlex (emoji and any characters work).")));
   } else if (a.kind === "openUrl") {
     out.push(...field("URL", input(a.url, (v) => set({ kind: "openUrl", url: v.trim() }), { placeholder: "https://…" })));
   }
@@ -671,14 +838,14 @@ function widthControl(b, p) {
   const cur = currentWidth(b, p);
   const node = $("strip").querySelector(`.tbi[data-index="${S.btn}"]`);
   const measured = node ? Math.round(node.getBoundingClientRect().width / TB.scale) : 60;
-  const tabSlots = b.type === "widget" && (b.widget === "tabIcons" || b.widget === "tabPreviews");
-  const autoW = tabSlots ? (b.widget === "tabIcons" ? 40 : 110) : measured;
+  const tabSlots = b.type === "widget" && (b.widget === "tabIcons" || b.widget === "tabPreviews" || b.widget === "textSuggest");
+  const autoW = tabSlots ? ({ tabIcons: 40, tabPreviews: 110, textSuggest: 120 })[b.widget] : measured;
   const out = el("output", { id: "insp-width-out", text: cur ? `${cur} pt` : `auto (~${autoW} pt)` });
   const range = el("input", { id: "insp-width", type: "range", min: "10", max: tabSlots ? "240" : "600", step: "1",
     value: cur ?? autoW, "aria-label": "Width in points",
     oninput: (e) => { const w = Number(e.target.value); setWidth(b, w); out.textContent = `${w} pt`; livePreview(); },
     onchange: () => changed() });
-  return field(tabSlots ? "Width per tab" : "Width", el("div", { class: "row width-row" }, range, out,
+  return field(tabSlots ? (b.widget === "textSuggest" ? "Width per suggestion" : "Width per tab") : "Width", el("div", { class: "row width-row" }, range, out,
     cur ? el("button", { class: "small ghost", text: "auto", onclick: () => { setWidth(b, null); changed(); } }) : null));
 }
 function sizeControls(b, p, upd, withColor) {
@@ -713,7 +880,7 @@ function iconControls(b, p, upd) {
 }
 const PARAM_LABELS = { source: "Player", control: "Button", showArtwork: "Artwork", showTime: "Time", tap: "On tap", style: "Style", show: "Show",
   maxTabs: "Max tabs", showTitles: "Show titles", titleChars: "Title length", refreshInterval: "Refresh (s)",
-  capture: "Live thumbnails", formatTemplate: "Format", timeZone: "Time zone", locale: "Locale", disableMarquee: "No scrolling title",
+  capture: "Live thumbnails", showNumber: "Show number (2/3)", slots: "Suggestions", formatTemplate: "Format", timeZone: "Time zone", locale: "Locale", disableMarquee: "No scrolling title",
   flip: "Flip up/down", units: "Units", autoResize: "Auto width", filter: "App filter (regex)", api_key: "API key", icon_type: "Icons",
   from: "From", to: "To", full: "Full rate", workTime: "Work (s)", restTime: "Break (s)", maxToShow: "Events shown" };
 function claudeBox() {
@@ -735,6 +902,20 @@ function claudeBox() {
         } })),
       ...(st.otherStatusLine ? [el("p", { class: "warnline", text: "Add this to your existing status line script so TouchFlex receives the data: pipe the same JSON into touchflex/claude_statusline.py." })] : []));
   }).catch(() => box.replaceChildren(el("span", { class: "muted", text: "Could not read Claude Code settings" })));
+  return box;
+}
+// Accessibility (text suggestions, typing): status + a button that shows macOS's prompt
+function accessBox(intro) {
+  const box = el("div", { class: "claude-box" }, el("span", { class: "muted", text: "Checking Accessibility…" }));
+  api("/api/text/status").then((st) => {
+    box.replaceChildren(el("p", { class: "hint", text: intro }), el("div", { class: "row" },
+      el("span", { class: st.trusted ? "pill ok" : "pill warn", text: !st.helper ? "Needs TouchFlex.app (not the dev server)"
+        : st.trusted ? "Accessibility allowed" : "Accessibility not allowed yet" }),
+      st.helper && !st.trusted ? el("button", { class: "small", text: "Allow Accessibility…", onclick: async () => {
+        try { const r = await api("/api/text/permission", { method: "POST", body: {} });
+          toast(r.trusted ? "Accessibility allowed" : "Turn on TouchFlex in System Settings › Privacy & Security › Accessibility");
+          setTimeout(render, 1500); } catch (e) { toast(e.message, true); } } }) : null));
+  }).catch(() => box.replaceChildren(el("span", { class: "muted", text: "Could not check Accessibility" })));
   return box;
 }
 function widgetParamControls(b, upd) {
@@ -775,11 +956,20 @@ function widgetParamControls(b, upd) {
   if (b.widget === "tabIcons" || b.widget === "tabPreviews") out.push(el("p", { class: "hint full", text:
     "Favicons come from the browser's own icon cache (Brave/Chrome/Edge/Vivaldi; Safari tabs get a letter tile). Tap a slot on the Touch Bar to switch to that tab. Needs the Automation permission for the browser." }));
   if (b.widget === "claudeUsage") out.push(claudeBox());
+  if (b.widget === "textSuggest") out.push(el("div", { class: "full" }, accessBox(
+    "Like the QuickType bar: corrections and completions for the word you're typing, from macOS's spell checker. Tap one to replace the word. " +
+    "TouchFlex reads only the few characters before the cursor (never password fields) and stores nothing but the suggestions.")));
   if (b.widget === "nowPlaying" || b.widget === "player") {
     const src = (b.params || {}).source;
-    const nojs = Object.entries(S.watch?.cards || {}).some(([k, v]) => k.includes("/youtube/") && v.nojs);
-    if (src === "youtube" && nojs) out.push(el("p", { class: "warnline full", text:
-      "Your browser's \u201cAllow JavaScript from Apple Events\u201d is off, so only the video title and thumbnail can be shown. Turn it on in Brave/Chrome: View \u203a Developer \u203a Allow JavaScript from Apple Events." }));
+    const nojs = Object.entries(S.watch?.cards || {}).find(([k, v]) => k.includes("/youtube/") && v.nojs);
+    if (src === "youtube" && nojs) {
+      const br = appName(nojs[1].browser) || "Your browser";
+      out.push(el("div", { class: "warnline full" },
+        el("p", { text: `${br} is blocking TouchFlex from reading the video, so progress, play state and the like button can't be shown (only the title and thumbnail).` }),
+        el("p", {}, "Fix: in ", el("b", { text: br }), "'s menu bar choose ", el("b", { text: "View › Developer › Allow JavaScript from Apple Events" }),
+          ". This is a separate switch from the normal JavaScript setting in Settings › Site settings, and it is not in the Settings page. In Safari: Settings › Advanced › Show features for web developers, then Develop › Allow JavaScript from Apple Events."),
+        el("p", { class: "hint", text: "The card updates within a second after you turn it on; no restart needed." })));
+    }
     out.push(el("p", { class: "hint full", text: src === "youtube"
       ? "YouTube: turn on the browser's \u201cAllow JavaScript from Apple Events\u201d (Brave/Chrome: View \u203a Developer; Safari: Settings \u203a Advanced \u203a Show features for web developers, then Develop menu). The first tap asks to let MTMR control the browser."
       : src === "spotify" ? "Uses Spotify's AppleScript; artwork comes from Spotify's image server. Spotify's AppleScript can't tell whether a song is liked, so the heart sends Spotify's own \u2325\u21e7B shortcut."
@@ -796,8 +986,8 @@ function rawControls(b, p, upd) {
   out.push(...field("Name", input(b.label, (v) => upd({ label: v }), { maxlength: "40" })));
   if ("title" in it || it.type === "staticButton") out.push(...field("Title", input(it.title ?? "", (v) => updItem({ title: v }))));
   out.push(...widthControl(b, p));
-  out.push(...field("Position", select(it.align || "center", [["left", "Left (pinned)"], ["center", "Center (scrolls)"], ["right", "Right (pinned)"]], (v) => { updItem({ align: v }); b.align = v; })));
-  if (CUSTOM_BUTTON_TYPES.has(it.type)) {
+  out.push(...placementControls(b, p, (v) => upd({ align: v, item: { ...b.item, align: v } }), upd));
+  if (RAW_LOOK_TYPES.has(it.type)) {
     out.push(...field("Button colour", el("div", { class: "row" },
       liveColor(typeof it.background === "string" ? "#" + it.background.replace("#", "") : "#48484a", (v) => { b.item = { ...b.item, background: v }; }, "Button colour"),
       it.background ? el("button", { class: "small ghost", text: "Default", onclick: () => updItem({ background: null }) }) : null,
@@ -808,11 +998,67 @@ function rawControls(b, p, upd) {
       if (icon.kind === "sf") updItem({ image: { systemName: icon.value } }); else updItem({ image: { base64: icon.value } }); }) }),
     it.image ? el("button", { class: "small ghost", text: "Remove", onclick: () => updItem({ image: null }) }) : null)));
   if (it.image) out.push(...sizeControls(b, p, upd, true));
+  out.push(...longPressControls(b, upd));
   const ta = el("textarea", { class: "raw-json", spellcheck: "false" }); ta.value = JSON.stringify(it, null, 2);
   out.push(el("label", { class: "full", text: "MTMR item JSON (matchAppId is added by TouchFlex; one you set here is combined with the profile's app match)" }),
     el("div", { class: "full" }, ta, el("div", { class: "row" }, el("button", { class: "small", text: "Save JSON", onclick: () => {
       try { const v = JSON.parse(ta.value); if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("must be one object"); upd({ item: v }); }
       catch (e) { toast(`Invalid JSON: ${e.message}`, true); } } }))));
+  return out;
+}
+function seg(options, current, on, label) {
+  return el("div", { class: "seg", role: "group", "aria-label": label }, ...options.map(([v, t]) =>
+    el("button", { type: "button", "aria-pressed": String(v === current), text: t, onclick: () => on(v) })));
+}
+function placementControls(b, p, setAlign, upd) {
+  const sc = scrollOf(b), a = elementAlign(b);
+  const zone = barZones(p)[p.buttons.indexOf(b)];
+  const where = sc === "scrollable" ? "In the middle area: swipe there to scroll its content."
+    : zone === "center" ? "Pinned items don't all fit on the bar, so this one scrolls for now."
+    : a === "center" ? `Stays in place, pinned ${zone === "left" ? "left of" : "right of"} the scrolling area.`
+    : `Stays in place on the ${a}.`;
+  return [
+    ...field("Scrolling", el("div", { class: "row" },
+      seg([["fixed", "Fixed"], ["scrollable", "Scrollable"]], sc, (v) => upd({ scroll: v }), "Fixed or scrollable"))),
+    ...field("Position", el("div", { class: "row" }, seg([["left", "Left"], ["center", "Middle"], ["right", "Right"]], a, setAlign, "Position"),
+      el("span", { class: "hint", text: where }))),
+  ];
+}
+// What each widget's look can be changed with (mirrors schema.WIDGET_LOOK; MTMR
+// widgets that redraw their own title/image/background every second keep those).
+const _KEY = ["label", "icon", "color", "border"], _TEXT = ["icon", "color", "border"];
+const WIDGET_LOOK = {
+  escape: _KEY, delete: _KEY, sleep: _KEY, displaySleep: _KEY, exitTouchbar: _KEY,
+  time: _TEXT, battery: _TEXT, network: _TEXT, weather: _TEXT, yandexWeather: _TEXT, currency: _TEXT, pomodoro: _TEXT,
+  cpu: ["icon", "border"], music: ["color", "border"], dnd: ["color", "border"], darkMode: ["color", "border"],
+  nightShift: ["color", "border"], inputsource: ["color", "border"],
+  nowPlaying: ["color"], tabIcons: ["color"], tabPreviews: ["color"], claudeUsage: ["color"], textSuggest: ["color"],
+  player: ["color", "iconStyle", "bordered"], presetToggle: ["icon", "color", "bordered"],
+};
+const LOOK_WHY = { time: "its text is the time", battery: "its text is the charge", network: "its text is the speed",
+  weather: "its text is the forecast", yandexWeather: "its text is the forecast", currency: "its text is the rate",
+  pomodoro: "its text is the timer", cpu: "MTMR colours its background by load", music: "it shows the playing app's icon and title",
+  dnd: "it switches its own on/off icon", darkMode: "it switches its own on/off icon", nightShift: "it switches its own on/off icon",
+  inputsource: "it shows the input source's own icon", nowPlaying: "artwork and text are live", tabIcons: "icons are the tabs' favicons",
+  tabPreviews: "images are the tab thumbnails", claudeUsage: "its text is your usage" };
+const LOOK_NAMES = { label: "label", icon: "icon", color: "background colour", border: "border", bordered: "border", iconStyle: "icon size/colour" };
+function widgetLookControls(b, p, upd) {
+  const caps = WIDGET_LOOK[b.widget];
+  if (!caps) return [el("h4", { class: "full", text: "Look" }),
+    el("p", { class: "hint full", text: `A ${b.widget} isn't a button in MTMR, so its background, border and icons can't be changed.` })];
+  const out = [el("h4", { class: "full", text: "Look" })];
+  if (caps.includes("label")) out.push(...field("Label", input(b.label, (v) => upd({ label: v }), { maxlength: "40", placeholder: "default" })));
+  if (caps.includes("icon")) out.push(...iconControls(b, p, upd));
+  if (caps.includes("iconStyle")) out.push(...sizeControls(b, p, upd, true));
+  if (caps.includes("color")) out.push(...field(b.widget === "nowPlaying" ? "Card colour" : "Background", el("div", { class: "row" },
+    liveColor(b.color || "#48484a", (v) => { b.color = v; }, "Background colour"),
+    b.color ? el("button", { class: "small ghost", text: "Default", onclick: () => upd({ color: null }) }) : el("span", { class: "muted", text: "default" }))));
+  if (caps.includes("border")) out.push(...field("Border", seg([["default", "Default"], ["on", "On"], ["off", "Off"]], b.border || "default", (v) => upd({ border: v }), "Border")));
+  if (caps.includes("bordered")) out.push(...field("Border", el("label", { class: "switch" },
+    el("input", { type: "checkbox", checked: b.bordered !== false, onchange: (e) => upd({ bordered: e.target.checked }) }), el("span", { text: "Bordered" }))));
+  const missing = ["label", "icon", "color", "border"].filter((k) => !caps.includes(k) && !(k === "border" && caps.includes("bordered")) && !(k === "icon" && caps.includes("iconStyle")));
+  if (missing.length && LOOK_WHY[b.widget]) out.push(el("p", { class: "hint full",
+    text: `Its ${missing.map((k) => LOOK_NAMES[k]).join(", ")} can't be changed: ${LOOK_WHY[b.widget]}.` }));
   return out;
 }
 function renderInspector(p) {
@@ -848,8 +1094,8 @@ function renderInspector(p) {
       f.append(...field("Refresh (s)", input(b.refreshInterval, (v) => upd({ refreshInterval: Number(v) }), { type: "number", min: "0.5", step: "0.5" })));
     }
     f.append(...widthControl(b, p));
-    f.append(...field("Position", select(b.align || "center", [["left", "Left (pinned)"], ["center", "Center (scrolls)"], ["right", "Right (pinned)"]], (v) => upd({ align: v }))));
-    if (b.type === "widget") f.append(...widgetParamControls(b, upd));
+    f.append(...placementControls(b, p, (v) => upd({ align: v }), upd));
+    if (b.type === "widget") f.append(...widgetLookControls(b, p, upd), ...widgetParamControls(b, upd), ...longPressControls(b, upd));
     if (b.type === "button" || b.type === "scriptTitle") {
       f.append(el("h4", { class: "full", text: "On tap" }), ...actionEditor(b.action || { kind: "none" }, (a) => upd({ action: a })));
       f.append(el("h4", { class: "full", text: "On long press" }), ...actionEditor(b.longAction || { kind: "none" }, (a) => upd({ longAction: a })));
@@ -900,7 +1146,7 @@ function wire() {
     if (!v.startsWith("re:") && !/^[A-Za-z0-9][A-Za-z0-9.\-_]{0,199}$/.test(v)) {
       toast("That is not a bundle id (e.g. com.apple.Safari). Prefix regular expressions with re:", true); return;
     }
-    const owner = S.store.profiles.find((q) => q !== p && q.enabled && q.matchBundleIds.includes(v));
+    const owner = S.store.profiles.find((q) => q.id !== p.id && q.enabled && q.matchBundleIds.includes(v));
     if (owner) { toast(`${v} is already used by "${owner.name}". Remove it there first.`, true); return; }
     if (!p.matchBundleIds.includes(v)) p.matchBundleIds.push(v);
     $("app-search").value = ""; changed();
@@ -922,7 +1168,7 @@ function wire() {
     S.sel = id; S.btn = null; changed(); $("p-name").focus(); $("p-name").select();
   };
   $("btn-dup-profile").onclick = () => {
-    const p = profile(); const c = clone(p); const ids = new Set(S.store.profiles.map((q) => q.id));
+    const p = realProfile(); const c = clone(p); const ids = new Set(S.store.profiles.map((q) => q.id));
     c.id = uid(`${p.id.slice(0, 50)}-copy`, ids); c.name = `${p.name} copy`.slice(0, 60); c.fallback = false;
     c.matchBundleIds = []; c.matchUrlPatterns = [];
     S.store.profiles.splice(S.store.profiles.indexOf(p) + 1, 0, c); S.sel = c.id; changed();
@@ -930,7 +1176,7 @@ function wire() {
   $("btn-del-profile").onclick = async () => {
     const p = profile();
     if (!(await confirmDialog(`Delete "${p.name}"?`, "Its buttons are removed from profiles.json. Nothing changes on the Touch Bar until you press Apply now.", "Delete"))) return;
-    S.store.profiles = S.store.profiles.filter((q) => q !== p); S.sel = S.store.profiles[0]?.id; S.btn = null; changed();
+    S.store.profiles = S.store.profiles.filter((q) => q.id !== p.id); S.sel = S.store.profiles[0]?.id; S.btn = null; changed();
   };
   $("btn-apply").onclick = async () => {
     clearTimeout(S.saveTimer); await save();
@@ -970,7 +1216,8 @@ function wire() {
   $("tab-apps").onclick = () => showSidebar("apps");
   $("apps-search").addEventListener("input", renderApps);
   $("apps-hide-menubar").addEventListener("change", renderApps);
-  $("preset-search").addEventListener("input", renderPresets);
+  $("preset-search").addEventListener("input", () => { S.presetShown = 120; renderPresets(); });
+  $("palette-search").addEventListener("input", (e) => { S.palQuery = e.target.value; renderPalette(); });
   $("icon-search").addEventListener("input", renderIcons);
   $("btn-settings").onclick = openSettings;
   $("p-iconsize").onchange = () => { profile().iconSize = Number($("p-iconsize").value); changed(); };
@@ -1001,13 +1248,24 @@ async function main() {
     } catch { /* icon library not built */ }
     renderPalette();
     await refresh();
-    loadApps(); pollSystem(); setInterval(pollSystem, 3000);
+    // polling pauses while the editor is hidden/minimised (no work for nobody)
+    loadApps(); pollSystem(); setInterval(() => { if (!document.hidden) pollSystem(); }, 3000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollSystem(); S.pollSig = null; } });
     setInterval(async () => { // live status (frontmost app, overrides) without clobbering edits
+      if (document.hidden) return;
       try {
         const st = await api("/api/state");
-        const sig = JSON.stringify([st.status, st.overrides, st.watch, st.state, st.lastError]);
+        const sig = JSON.stringify([st.status, st.overrides, st.watch, st.state, st.lastError,
+          (st.store?.profiles || []).map((q) => q.activePreset)]);
         if (sig === S.pollSig) return;          // nothing changed: keep DOM (and focus) intact
         S.pollSig = sig; S.status = st.status; S.overrides = st.overrides; S.watch = st.watch; S.state = st.state; S.lastError = st.lastError;
+        if (st.layout) S.layout = st.layout;
+        for (const q of st.store?.profiles || []) {           // the 🍎 toggle may have switched a preset
+          const mine = S.store.profiles.find((x) => x.id === q.id);
+          if (mine && (mine.activePreset || 0) !== q.activePreset && presetCount(mine) === presetCount(q)) {
+            mine.activePreset = q.activePreset; if (mine.id === S.sel) renderPresetBar(mine);
+          }
+        }
         renderHeader(); renderList();
       } catch { /* server gone */ }
     }, 3000);

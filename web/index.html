@@ -100,13 +100,17 @@
           <h3>Touch Bar</h3>
           <span class="muted" id="strip-meta"></span>
         </div>
+        <div class="preset-bar row" id="preset-bar" aria-label="Touch Bar presets"></div>
+        <p class="hint" id="tbpreset-hint"></p>
         <div class="strip-wrap"><div class="strip" id="strip" aria-label="Touch Bar preview"></div></div>
-        <p class="hint">Drag buttons to reorder, drag from the palette to add, click to edit. Preview widths are approximate.</p>
+        <p class="hint">Drag buttons to reorder, drag from the palette to add, click to edit. Preview widths are approximate.
+          <span class="legend"><span class="lg fixed"></span>fixed (stays put) <span class="lg scroll"></span>scrollable (swipe the middle area)</span></p>
       </div>
 
       <div class="split">
         <div class="card palette-card">
-          <div class="card-head"><h3>Palette</h3></div>
+          <div class="card-head"><h3>Palette</h3>
+            <input id="palette-search" type="search" placeholder="Search buttons & widgets (e.g. screenshot)…" autocomplete="off" aria-label="Search the palette"></div>
           <div class="row pal-app-row"><label for="palette-app">Buttons for</label>
             <select id="palette-app"></select><span class="hint" id="palette-app-hint"></span></div>
           <div class="tabs" id="palette-tabs" role="tablist"></div>
@@ -123,10 +127,10 @@
 
 <dialog id="dlg-presets" class="wide">
   <div class="dlg-head"><h3>Preset library</h3>
-    <input id="preset-search" placeholder="Search presets, authors, widgets…" autocomplete="off">
+    <input id="preset-search" placeholder="Search buttons, widgets, presets…" autocomplete="off">
     <form method="dialog"><button class="ghost">Close</button></form></div>
-  <p class="hint">From <span id="preset-source"></span>, public domain. Presets import as a <b>disabled</b> profile so you can review their
-    shell/AppleScript actions first, then bind them to apps, or use one as the fallback for every other app.</p>
+  <div class="tabs" id="preset-tabs" role="tablist"></div>
+  <p class="hint" id="preset-hint"></p>
   <div class="preset-grid" id="preset-grid"></div>
 </dialog>
 <dialog id="dlg-icons" class="wide">

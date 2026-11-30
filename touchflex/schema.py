@@ -18,6 +18,8 @@ SCHEMA_VERSION = 1
 
 MAX_PROFILES = 100
 MAX_BUTTONS = 60
+MAX_PRESETS = 8   # Touch Bar presets per profile (switched by the presetToggle widget)
+MAX_PRESET_NAME = 30
 MAX_LABEL = 40
 MAX_NAME = 60
 MAX_SCRIPT = 20_000
@@ -37,7 +39,52 @@ MAX_RAW_ITEM = 600_000  # bytes of JSON for one raw MTMR item (embedded images)
 ICON_SIZE_RANGE = (8, 24)      # pt; MTMR fits every image into a 24 pt box
 WIDTH_SCALE_RANGE = (0.5, 2.0)
 ALIGNS = ("left", "center", "right")
-ACTION_KINDS = ("none", "keyCombo", "media", "shell", "appleScript", "openUrl")
+# Per element: "fixed" stays put on the Touch Bar (MTMR's pinned left/right
+# groups), "scrollable" sits in MTMR's scrolling middle area (its content can
+# be swiped). Default: fixed for buttons, scrollable for widgets.
+SCROLL_MODES = ("fixed", "scrollable")
+# MTMR item types that are plain tap buttons (everything else is a widget)
+RAW_BUTTON_TYPES = {"staticButton", "escape", "delete", "brightnessDown", "brightnessUp", "volumeDown", "volumeUp",
+                    "mute", "play", "next", "previous", "illuminationUp", "illuminationDown", "sleep", "displaySleep",
+                    "exitTouchbar", "close", "dnd", "darkMode", "nightShift", "swipe"}
+# What each widget's look can be customised with. Verified against MTMR 0.28's
+# widget code: MTMR applies title/image/background/bordered to items built on
+# its button class after creating them, but some widgets overwrite one of
+# these on every refresh (the clock its title, DnD/dark mode/Night Shift their
+# image, CPU its background...), so those are left out.
+#   label: own title  icon: own image (+ size/colour)  iconStyle: size/colour of
+#   the built-in icon  color: background  border: bordered on/off
+_KEY = {"label", "icon", "color", "border"}
+_TEXT = {"icon", "color", "border"}
+WIDGET_LOOK = {
+    "escape": _KEY, "delete": _KEY, "sleep": _KEY, "displaySleep": _KEY, "exitTouchbar": _KEY,
+    "time": _TEXT, "battery": _TEXT, "network": _TEXT, "weather": _TEXT, "yandexWeather": _TEXT,
+    "currency": _TEXT, "pomodoro": _TEXT,
+    "cpu": {"icon", "border"}, "music": {"color", "border"}, "dnd": {"color", "border"},
+    "darkMode": {"color", "border"}, "nightShift": {"color", "border"}, "inputsource": {"color", "border"},
+    # TouchFlex's own widgets
+    "nowPlaying": {"color"}, "tabIcons": {"color"}, "tabPreviews": {"color"}, "claudeUsage": {"color"},
+    "player": {"color", "iconStyle", "bordered"}, "presetToggle": {"icon", "color", "bordered"},
+    "textSuggest": {"color"},
+}
+# raw MTMR item types (from presets / your own items.json) whose background and
+# border can be set (button-class items not repainting them)
+RAW_LOOK_TYPES = {"staticButton", "escape", "delete", "brightnessDown", "brightnessUp", "volumeDown", "volumeUp",
+                  "mute", "play", "next", "previous", "illuminationUp", "illuminationDown", "sleep", "displaySleep",
+                  "exitTouchbar", "close", "timeButton", "battery", "network", "weather", "yandexWeather", "currency",
+                  "pomodoro", "music", "dnd", "darkMode", "nightShift", "inputsource", "appleScriptTitledButton",
+                  "shellScriptTitledButton"}
+BORDER_MODES = ("default", "on", "off")
+
+# MTMR runs tap/long-press actions only on items built on its button class;
+# these are not (sliders, scrubbers, popovers, gestures), so no long press.
+NO_ACTION_RAW_TYPES = {"volume", "brightness", "dock", "upnext", "group", "swipe", "codexToday", "codexQuota"}
+NO_ACTION_WIDGETS = {"dock", "upnext", "textSuggest"}  # suggestions: tap = accept
+# TouchFlex widgets that behave like buttons (a key or a toggle)
+BUTTON_LIKE_WIDGETS = {"escape", "exitTouchbar", "sleep", "displaySleep", "delete", "dnd", "darkMode", "nightShift", "player",
+                       "presetToggle"}
+ACTION_KINDS = ("none", "keyCombo", "media", "shell", "appleScript", "openUrl", "typeText")
+MAX_TYPE_TEXT = 200
 # Built-in MTMR item types that need no extra parameters (MTMR 0.28,
 # ItemsParsing.swift ItemType + SupportedTypesHolder + TouchBarController).
 WIDGETS = {
@@ -66,6 +113,8 @@ WIDGETS = {
     "nowPlaying": "now playing card (artwork, title, progress)",
     "player": "player button (play/pause, like, next, previous, ±10 s)",
     "claudeUsage": "Claude usage (5-hour / 7-day limits)",
+    "presetToggle": "preset toggle (switch this app's Touch Bar presets: 1 → 2 → 3 → 1)",
+    "textSuggest": "text suggestions (QuickType-style corrections and completions; needs Accessibility)",
 }
 TAB_WIDGETS = ("tabIcons", "tabPreviews")
 CARD_WIDGETS = ("nowPlaying", "player", "claudeUsage")
@@ -93,6 +142,8 @@ WIDGET_PARAMS = {
                    "tap": ("enum", ("playPause", "open", "none"))},
     "player": {"source": ("enum", PLAYER_SOURCES), "control": ("enum", PLAYER_CONTROLS)},
     "claudeUsage": {"style": ("enum", ("bars", "big")), "show": ("enum", ("used", "left"))},
+    "presetToggle": {"showNumber": ("bool",)},
+    "textSuggest": {"slots": ("num", 1, 5), "refreshInterval": ("num", 0.2, 2)},
 }
 WIDGET_PARAM_DEFAULTS = {
     "time": {"formatTemplate": "HH:mm"}, "network": {"units": "dynamic"},
@@ -102,6 +153,8 @@ WIDGET_PARAM_DEFAULTS = {
     "nowPlaying": {"source": "spotify", "showArtwork": True, "showTime": True, "tap": "playPause"},
     "player": {"source": "spotify", "control": "playPause"},
     "claudeUsage": {"style": "bars", "show": "used"},
+    "presetToggle": {"showNumber": False},
+    "textSuggest": {"slots": 3, "refreshInterval": 0.5},
 }
 # Browsers whose active-tab URL can be read via AppleScript (verified in the
 # apps' scripting dictionaries: Chromium "active tab"/"URL", Safari
@@ -192,6 +245,11 @@ def normalize_action(a, path, problems):
         if url and url.lower().startswith(("javascript:", "file:")):
             problems.append(f"{path}.url: javascript:/file: URLs are not allowed")
         return {"kind": "openUrl", "url": url or ""}
+    if kind == "typeText":
+        text = _str(a.get("text"), f"{path}.text", problems, maxlen=MAX_TYPE_TEXT, required=True, allow_empty=False)
+        if text and CONTROL_CHARS_RE.search(text):
+            problems.append(f"{path}.text: contains control characters")
+        return {"kind": "typeText", "text": text or ""}
     return {"kind": "none"}  # pragma: no cover
 
 
@@ -282,6 +340,10 @@ def normalize_button(b, path, problems):
         problems.append(f"{path}.bordered: must be true/false")
         bordered = True
     out["bordered"] = bordered
+    scroll = b.get("scroll")
+    if scroll not in (None, "") and scroll not in SCROLL_MODES:
+        problems.append(f"{path}.scroll: must be fixed or scrollable")
+        scroll = None
 
     if t == "button":
         out["action"] = normalize_action(b.get("action"), f"{path}.action", problems)
@@ -310,8 +372,18 @@ def normalize_button(b, path, problems):
             w = "escape"
         out["widget"] = w
         out["params"] = normalize_widget_params(w, b.get("params"), f"{path}.params", problems)
+        out["longAction"] = (normalize_action(b.get("longAction"), f"{path}.longAction", problems)
+                             if w not in NO_ACTION_WIDGETS else {"kind": "none"})
+        # MTMR's own widgets: "default" keeps the widget's own border (the clock has none)
+        border = b.get("border", "default")
+        if border not in BORDER_MODES:
+            problems.append(f"{path}.border: must be default, on or off")
+            border = "default"
+        out["border"] = border
     elif t == "mtmr":
         out["item"] = normalize_raw_item(b.get("item"), f"{path}.item", problems)
+        out["longAction"] = (normalize_action(b.get("longAction"), f"{path}.longAction", problems)
+                             if out["item"].get("type") not in NO_ACTION_RAW_TYPES else {"kind": "none"})
         note = b.get("note")
         if isinstance(note, str) and note:
             out["note"] = note[:200]
@@ -325,7 +397,42 @@ def normalize_button(b, path, problems):
         problems.append(f"{path}.iconSize: must be {ICON_SIZE_RANGE[0]}..{ICON_SIZE_RANGE[1]} pt")
         out["iconSize"] = None
     out["iconColor"] = _color(b.get("iconColor"), f"{path}.iconColor", problems)
+    out["scroll"] = scroll or default_scroll(out)
     return out
+
+
+def supports_long_press(b):
+    """Can MTMR run a long-press action on this widget / raw item?"""
+    if b["type"] == "widget":
+        return b.get("widget") not in NO_ACTION_WIDGETS
+    if b["type"] == "mtmr":
+        return (b.get("item") or {}).get("type") not in NO_ACTION_RAW_TYPES
+    return b["type"] in ("button", "scriptTitle")
+
+
+def element_kind(b):
+    """'button' or 'widget' for a normalised button."""
+    t = b["type"]
+    if t == "button":
+        return "button"
+    if t == "widget":
+        return "button" if b.get("widget") in BUTTON_LIKE_WIDGETS else "widget"
+    if t == "mtmr":
+        return "button" if (b.get("item") or {}).get("type") in RAW_BUTTON_TYPES else "widget"
+    return "widget"  # volume / brightness sliders, live script titles
+
+
+def element_align(b):
+    a = (b.get("item") or {}).get("align") if b["type"] == "mtmr" else b.get("align")
+    return a if a in ALIGNS else "center"
+
+
+def default_scroll(b):
+    """Elements already pinned left/right stay fixed; otherwise buttons are
+    fixed and widgets scrollable."""
+    if element_align(b) != "center":
+        return "fixed"
+    return "fixed" if element_kind(b) == "button" else "scrollable"
 
 
 def _num_in(v, lo, hi):
@@ -497,18 +604,60 @@ def normalize_profile(p, path, problems):
     src = p.get("source")
     if isinstance(src, str) and src:
         out["source"] = src[:200]
-    buttons = p.get("buttons", [])
+    out["buttons"] = normalize_buttons(p.get("buttons", []), f"{path}.buttons", problems)
+    # Presets: `buttons` is preset 1; morePresets are presets 2..n; activePreset
+    # (0-based) is the one on the Touch Bar. The presetToggle widget cycles it.
+    out["presetName"] = _preset_name(p.get("presetName"), "Preset 1", f"{path}.presetName", problems)
+    more = p.get("morePresets") or []
+    if not isinstance(more, list):
+        problems.append(f"{path}.morePresets: must be a list")
+        more = []
+    if len(more) > MAX_PRESETS - 1:
+        problems.append(f"{path}.morePresets: at most {MAX_PRESETS} presets per profile")
+    out["morePresets"] = []
+    for i, m in enumerate(more[:MAX_PRESETS - 1]):
+        if not isinstance(m, dict):
+            problems.append(f"{path}.morePresets[{i}]: must be an object")
+            continue
+        out["morePresets"].append({
+            "name": _preset_name(m.get("name"), f"Preset {i + 2}", f"{path}.morePresets[{i}].name", problems),
+            "buttons": normalize_buttons(m.get("buttons", []), f"{path}.morePresets[{i}].buttons", problems)})
+    active = p.get("activePreset", 0)
+    if not isinstance(active, int) or isinstance(active, bool):
+        active = 0
+    out["activePreset"] = max(0, min(active, len(out["morePresets"])))
+    return out
+
+
+def _preset_name(v, default, path, problems):
+    if v in (None, ""):
+        return default
+    name = _str(v, path, problems, maxlen=MAX_PRESET_NAME) or default
+    return default if CONTROL_CHARS_RE.search(name) else name
+
+
+def normalize_buttons(buttons, path, problems):
     if not isinstance(buttons, list):
-        problems.append(f"{path}.buttons: must be a list")
+        problems.append(f"{path}: must be a list")
         buttons = []
     if len(buttons) > MAX_BUTTONS:
-        problems.append(f"{path}.buttons: at most {MAX_BUTTONS} buttons")
-    out["buttons"] = [nb for i, b in enumerate(buttons[:MAX_BUTTONS])
-                      if (nb := normalize_button(b, f"{path}.buttons[{i}]", problems))]
-    ids = [b["id"] for b in out["buttons"] if "id" in b]
+        problems.append(f"{path}: at most {MAX_BUTTONS} buttons")
+    out = [nb for i, b in enumerate(buttons[:MAX_BUTTONS])
+           if (nb := normalize_button(b, f"{path}[{i}]", problems))]
+    ids = [b["id"] for b in out if "id" in b]
     if len(ids) != len(set(ids)):
-        problems.append(f"{path}.buttons: duplicate button ids")
+        problems.append(f"{path}: duplicate button ids")
     return out
+
+
+def preset_count(p):
+    return 1 + len(p.get("morePresets") or [])
+
+
+def preset_buttons(p, index):
+    """Buttons of preset `index` (0 = the profile's own `buttons`)."""
+    more = p.get("morePresets") or []
+    return more[index - 1]["buttons"] if 0 < index <= len(more) else p["buttons"]
 
 
 def normalize_store(data):

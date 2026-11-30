@@ -119,8 +119,10 @@ class CurrentSetupTest(SandboxTest):
     def test_whole_setup_roundtrips_through_compiler(self):
         self.write_original(self.MINE)
         items = compiler.compile_store(defaults.default_store())
-        mine = [i for i in items if i["matchAppId"].startswith("^(?!")]
-        self.assertEqual(mine[0], {"type": "escape", "width": 60, "matchAppId": mine[0]["matchAppId"]})
+        # what an app without its own profile sees (identical items may be shared with other profiles)
+        mine = [i for i in items if re.search(i["matchAppId"], "com.example.no-profile")]
+        # the escape key is a button: fixed, so it is pinned (MTMR's left group) instead of scrolling
+        self.assertEqual(mine[0], {"type": "escape", "width": 60, "align": "left", "matchAppId": mine[0]["matchAppId"]})
 
 
 class RawItemAndWidgetTest(unittest.TestCase):

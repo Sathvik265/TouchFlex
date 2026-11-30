@@ -68,11 +68,12 @@ def usage_file():
 
 
 def _osa(script, timeout=3.0):
+    from .macos import run_applescript  # persistent helper inside TouchFlex.app, else osascript
     try:
-        r = subprocess.run([OSASCRIPT, "-e", script], capture_output=True, text=True, timeout=timeout)
+        ok, out, err = run_applescript(script, timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None, "timeout"
-    return (r.stdout.rstrip("\n"), None) if r.returncode == 0 else (None, r.stderr.strip())
+    return (out, None) if ok else (None, err)
 
 
 def _num(s):
@@ -520,7 +521,9 @@ def clip(text, width, pad=12):
 
 def progress_text(info, width):
     if info.get("nojs"):
-        return clip("JS off: see TouchFlex", width)
+        # the browser blocks JavaScript from Apple Events: say where to turn it on
+        # (alternating, since the full menu path does not fit in one slot)
+        return clip(("Turn on Allow JS", "View › Developer ›", "Allow JavaScript…")[int(time.time() // 2) % 3], width)
     el, du = fmt_time(info["elapsed"]), fmt_time(info["duration"])
     icon = "▶\ufe0e" if info["playing"] else "❚❚"
     fixed = text_width(f"{icon} {el}  {du}")
@@ -577,12 +580,18 @@ def usage_text(usage, style, show):
 class CardManager:
     """Keeps the text/artwork files behind now-playing and Claude usage cards
     current. A card whose profile is on screen is refreshed every second;
-    others every 5 s (players) or 30 s (usage). Writes only on change."""
+    others every 15 s (players) or 30 s (usage) - and immediately when their
+    profile comes on screen, so a card never shows stale text after an app
+    switch. Writes only on change."""
+
+    HIDDEN_PLAYER_S = 15
+    HIDDEN_USAGE_S = 30
 
     def __init__(self):
         self.sig = {}
         self.next_at = {}
         self.status = {}
+        self.visible = {}
 
     def _put(self, path, text):
         if self.sig.get(path) != text:
@@ -595,16 +604,19 @@ class CardManager:
         for card in cards_cfg:
             key = (card["kind"], card["source"], card["width"], card["style"])
             visible = bool(card["profiles"] & set(active_profiles))
+            if visible and not self.visible.get(key):
+                self.next_at[key] = 0  # just came on screen: refresh now
+            self.visible[key] = visible
             if now < self.next_at.get(key, 0):
                 continue
             if card["kind"] == "claudeUsage":
-                self.next_at[key] = now + (5 if visible else 30)
+                self.next_at[key] = now + (5 if visible else self.HIDDEN_USAGE_S)
                 style, show = card["style"].split("-")
                 usage = read_claude_usage()
                 self._put(usage_text_file(style, show), usage_text(usage, style, show))
                 self.status[key] = {"connected": usage is not None, "updated": usage and usage["updated"]}
                 continue
-            self.next_at[key] = now + (1 if visible else 5)
+            self.next_at[key] = now + (1 if visible else self.HIDDEN_PLAYER_S)
             f = np_files(card["source"], card["width"])
             browser = None
             if card["source"] == "youtube":
@@ -634,4 +646,5 @@ class CardManager:
             if time_w:
                 self._put(f["time"], progress_text(info, time_w))
             self._put(f["state"], "show")
-            self.status[key] = {"playing": info["playing"], "title": info["title"], "nojs": bool(info.get("nojs"))}
+            self.status[key] = {"playing": info["playing"], "title": info["title"], "nojs": bool(info.get("nojs")),
+                                "browser": browser}

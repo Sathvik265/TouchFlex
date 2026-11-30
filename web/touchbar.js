@@ -19,6 +19,7 @@ const PRESET_SF = { volumeDown: "speaker.wave.1.fill", volumeUp: "speaker.wave.3
   brightnessDown: "sun.min.fill", illuminationUp: "light.max", illuminationDown: "light.min",
   dnd: "moon.fill", darkMode: "circle.lefthalf.filled", nightShift: "sun.haze.fill" };
 const PRESET_TITLE = { escape: "esc", delete: "del", sleep: "☕️", displaySleep: "☕️", exitTouchbar: "exit" };
+const WIDGET_SAMPLE = { cpu: "12%", network: "↓ 12 KB/s ↑ 3 KB/s", weather: "☁️ 12°", yandexWeather: "☁️ 12°", currency: "$1 = €0.92", pomodoro: "🍅" };
 const DEMO_TABS = [["github.com", "GitHub"], ["youtube.com", "YouTube"], ["news.ycombinator.com", "Hacker News"],
   ["mail.google.com", "Inbox"], ["developer.apple.com", "Apple Developer"], ["wikipedia.org", "Wikipedia"]];
 
@@ -157,6 +158,39 @@ function itemSpec(b, p) {
     spec.width = spec.width || Math.min(apps.length * 36 + 4, 400) || 120;
     return spec;
   }
+  if (b.type === "widget" && typeof WIDGET_LOOK !== "undefined" && WIDGET_LOOK[t] && !["presetToggle", "player", "nowPlaying", "tabIcons", "tabPreviews", "claudeUsage"].includes(t)) {
+    const caps = WIDGET_LOOK[t];
+    spec.bg = caps.includes("color") ? b.color || null : null;
+    const own = { time: false, dnd: false, darkMode: false, nightShift: false, music: false }[t];
+    spec.bordered = b.border === "on" ? true : b.border === "off" ? false : own ?? true;
+    if (spec.bg && b.border !== "off") spec.bordered = true;
+    if (caps.includes("icon") && b.icon && b.icon.kind !== "emoji")
+      add(b.icon.kind === "sf" ? sfNode(b.icon.value, size || 15, color || "#ffffff") : imageFromSource({ base64: b.icon.value }, size, b.iconColor, true));
+    if (caps.includes("label") && (b.label || b.icon?.kind === "emoji")) {
+      text(b.icon?.kind === "emoji" ? b.icon.value + (b.label ? " " + b.label : "") : b.label);
+      return spec;
+    }
+    if (caps.includes("icon") && b.icon && t !== "time" && t !== "battery" && PRESET_SF[t] === undefined && !["escape", "delete", "sleep", "displaySleep", "exitTouchbar"].includes(t)) {
+      text(WIDGET_SAMPLE[t] ?? t); return spec;
+    }
+  }
+  if (t === "textSuggest") {
+    const n = b.params?.slots || 3, w = spec.width || 120;
+    spec.kind = "segs"; spec.bordered = false; spec.width = n * (w + 1);
+    spec.segs = ["the", "they", "there", "then", "these"].slice(0, n).map((word) =>
+      ({ w, bg: b.color || "#3a3a3c", kids: [el("span", { class: "tb-text dim-live", text: word })] }));
+    spec.note = "sample suggestions (live ones follow what you type)";
+    return spec;
+  }
+  if (t === "presetToggle") {
+    const n = presetCount(p), k = editIndex(p);
+    const numbered = !!b.params?.showNumber && n > 1;
+    if (b.icon) add(b.icon.kind === "sf" ? sfNode(b.icon.value, size || 15, color) : imageFromSource({ base64: b.icon.value }, size, b.iconColor, true));
+    else if (S.palette?.toggleIcon) add(imgNode(`data:image/png;base64,${S.palette.toggleIcon}`, 22.8, 24));
+    if (numbered) text(`${k + 1}/${n}`);
+    spec.width = spec.width || (numbered ? 72 : 44);
+    return spec;
+  }
   if (t === "tabIcons" || t === "tabPreviews") return tabSpec(b, p, spec, t);
   if (t === "nowPlaying") return nowPlayingSpec(b, p, spec);
   if (t === "claudeUsage") {
@@ -179,7 +213,7 @@ function itemSpec(b, p) {
     return spec;
   }
   if (t === "timeButton" || t === "time") {
-    if (!raw) spec.bordered = b.bordered !== false;
+    if (!raw && b.type !== "widget") spec.bordered = b.bordered !== false;
     text(formatTime(raw ? raw.formatTemplate : b.params?.formatTemplate));
     return spec;
   }
@@ -273,6 +307,42 @@ function tabSpec(b, p, spec, t) {
   return spec;
 }
 
+// ---------------------------------------------------------------- placement
+// Mirrors compiler.button_zones / schema.default_scroll: every element is
+// "fixed" (MTMR's pinned left/right groups) or "scrollable" (the scrolling
+// middle area). Fixed middle elements pin next to the scroll area.
+const RAW_BUTTON_TYPES = new Set(["staticButton", "escape", "delete", "brightnessDown", "brightnessUp", "volumeDown", "volumeUp",
+  "mute", "play", "next", "previous", "illuminationUp", "illuminationDown", "sleep", "displaySleep", "exitTouchbar", "close",
+  "dnd", "darkMode", "nightShift", "swipe"]);
+const BUTTON_LIKE_WIDGETS = new Set(["escape", "exitTouchbar", "sleep", "displaySleep", "delete", "dnd", "darkMode", "nightShift", "player"]);
+function elementKind(b) {
+  if (b.type === "button") return "button";
+  if (b.type === "widget") return BUTTON_LIKE_WIDGETS.has(b.widget) ? "button" : "widget";
+  if (b.type === "mtmr") return RAW_BUTTON_TYPES.has(b.item?.type) ? "button" : "widget";
+  return "widget";
+}
+function elementAlign(b) {
+  const a = b.type === "mtmr" ? b.item?.align : b.align;
+  return a === "left" || a === "right" ? a : "center";
+}
+function defaultScroll(b) {
+  if (elementAlign(b) !== "center") return "fixed";
+  return elementKind(b) === "button" ? "fixed" : "scrollable";
+}
+const scrollOf = (b) => b.scroll || defaultScroll(b);
+function barZones(p) {
+  const lay = S.layout?.[p.id];
+  const pinMiddle = !(lay?.presets?.[editIndex(p)] ?? lay?.overflow);
+  const scrolls = p.buttons.map((b) => scrollOf(b) === "scrollable" || (elementAlign(b) === "center" && !pinMiddle));
+  const last = scrolls.lastIndexOf(true);
+  return p.buttons.map((b, i) => {
+    const a = elementAlign(b);
+    if (scrolls[i]) return "center";
+    if (a !== "center") return a;
+    return last >= 0 && last < i ? "right" : "left";
+  });
+}
+
 // ---------------------------------------------------------------- render
 function renderBar(container, p, opts) {
   const { selected, onSelect } = opts;
@@ -285,13 +355,16 @@ function renderBar(container, p, opts) {
   zones.left.style.gap = zones.right.style.gap = pt(TB.GAP_PINNED);
   zones.center.style.gap = pt(TB.GAP_CENTER);
   let total = 0;
+  const where = barZones(p);
   p.buttons.forEach((b, i) => {
     const spec = itemSpec(b, p);
     const node = itemNode(spec, i === selected);
     node.dataset.index = i;
+    const z = where[i];
+    node.classList.add(z === "center" ? "is-scroll" : "is-fixed");
     node.addEventListener("click", (e) => { if (!TB.justDragged) onSelect(i, e); });
-    zones[spec.align in zones ? spec.align : "center"].append(node);
-    total += (spec.width || 50) + (spec.align === "center" ? TB.GAP_CENTER : TB.GAP_PINNED);
+    zones[z].append(node);
+    total += (spec.width || 50) + (z === "center" ? TB.GAP_CENTER : TB.GAP_PINNED);
   });
   container.append(zones.left, zones.center, zones.right);
   // measure real widths after layout
@@ -432,24 +505,26 @@ const Drag = {
 };
 
 // Move/insert a button so it lands in `zone` before `beforeIndex` (array index) or at the zone's end.
+// Dropping into the middle makes an element scrollable; onto the left/right group makes it fixed there.
 function placeButton(p, button, fromIndex, target) {
   if (fromIndex >= 0) p.buttons.splice(fromIndex, 1);
-  const alignOf = (b) => (b.type === "mtmr" ? b.item.align || "center" : b.align || "center");
   let before = target.beforeIndex;
   if (before !== null && fromIndex >= 0 && fromIndex < before) before -= 1;
+  const where = barZones(p);
   let at;
   if (before !== null) at = before;
   else {
-    const lastInZone = p.buttons.map(alignOf).lastIndexOf(target.zone);
+    const lastInZone = where.lastIndexOf(target.zone);
     if (lastInZone >= 0) at = lastInZone + 1;
     else {
       // empty zone: keep array order left < center < right
       const order = { left: 0, center: 1, right: 2 };
-      at = p.buttons.findIndex((b) => order[alignOf(b)] > order[target.zone]);
+      at = where.findIndex((z) => order[z] > order[target.zone]);
       if (at < 0) at = p.buttons.length;
     }
   }
   button.align = target.zone;
+  button.scroll = target.zone === "center" ? "scrollable" : "fixed";
   if (button.type === "mtmr") button.item = { ...button.item, align: target.zone };
   p.buttons.splice(at, 0, button);
   return at;

@@ -111,6 +111,9 @@ def icu_check(patterns):
     return {p: f == "1" for p, f in zip(pats, flags)}
 
 
+_ICU_OK = set()  # patterns NSRegularExpression already accepted (switching presets re-uses them)
+
+
 def regex_check(patterns, require_icu=False):
     """Raise ValueError if any pattern would not compile in MTMR."""
     pats = sorted(set(patterns))
@@ -119,6 +122,9 @@ def regex_check(patterns, require_icu=False):
             re.compile(p)
         except re.error as e:
             raise ValueError(f"invalid regex {p!r}: {e}")
+    pats = [p for p in pats if p not in _ICU_OK]
+    if not pats:
+        return True
     icu = icu_check(pats)
     if icu is None:
         if require_icu:
@@ -127,6 +133,7 @@ def regex_check(patterns, require_icu=False):
     bad = [p for p, ok in icu.items() if not ok]
     if bad:
         raise ValueError(f"regex rejected by NSRegularExpression: {bad}")
+    _ICU_OK.update(icu)
     return True
 
 

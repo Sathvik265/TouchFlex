@@ -18,3 +18,11 @@ def items_path():
 
 def mtmr_app_path():
     return os.environ.get("TOUCHFLEX_MTMR_APP") or "/Applications/MTMR.app"
+
+
+def api_port():
+    """Port of the running TouchFlex server (the preset toggle calls it)."""
+    try:
+        return int(os.environ.get("TOUCHFLEX_API_PORT", "8765"))
+    except ValueError:
+        return 8765

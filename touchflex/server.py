@@ -54,6 +54,7 @@ def palette():
         "mtmrTypes": sorted(mtmr.VALID_TYPES),
         "categories": palettes.categories(),
         "apps": palettes.apps(),
+        "toggleIcon": compiler.toggle_icon_b64(),
     }
 
 
@@ -63,6 +64,39 @@ def preview(st, bundle_id=None):
     for p in st["profiles"]:
         out[p["id"]] = [compiler.estimate_width(b) for b in p["buttons"]]
     return out
+
+
+def layout(st):
+    """Where each element lands on the bar (fixed left/right or the scroll
+    area), as the compiler places it: {profile id: {zones, overflow, presets}}
+    (zones/overflow of the live preset; `presets` = overflow of each preset)."""
+    out = {}
+    for p in st["profiles"]:
+        zones, overflow = compiler.button_zones(compiler.with_active({"profiles": [p]})["profiles"][0])
+        per = [compiler.button_zones(dict(p, buttons=schema.preset_buttons(p, i)))[1]
+               for i in range(schema.preset_count(p))]
+        out[p["id"]] = {"zones": zones, "overflow": overflow, "presets": per}
+    return out
+
+
+def cycle_preset(profile_id, to=None):
+    """Show the profile's next preset (or preset `to`) and re-apply. Called by
+    the presetToggle button on the Touch Bar and by the editor."""
+    with ENGINE.lock:
+        cur = store.load()
+        p = next((q for q in cur["profiles"] if q["id"] == profile_id), None)
+        if p is None:
+            raise KeyError(profile_id)
+        n = schema.preset_count(p)
+        if to is None:
+            p["activePreset"] = (p.get("activePreset", 0) + 1) % n
+        elif isinstance(to, int) and not isinstance(to, bool) and 0 <= to < n:
+            p["activePreset"] = to
+        else:
+            raise ValueError(f"to: must be 0..{n - 1}")
+        st = store.save(cur)
+        res = ENGINE.apply()
+    return st, {"active": p["activePreset"], "count": n, "applied": bool(res.get("changed")), "paused": bool(res.get("paused"))}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -136,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
                     "store": st, "status": mtmr.status(), "state": load_state(),
                     "overrides": ENGINE.overrides, "watch": ENGINE.watch,
                     "lastApply": ENGINE.last_apply, "lastError": ENGINE.last_error,
-                    "widths": preview(st),
+                    "widths": preview(st), "layout": layout(st),
                 })
             if path == "/api/palette":
                 return self._json(palette())
@@ -162,6 +196,24 @@ class Handler(BaseHTTPRequestHandler):
                             "binds": v["matchBundleIds"] or v["matchUrlPatterns"]} for k, v in builtin_presets().items()]
                 return self._json({"presets": presets.list_presets(), "builtin": builtin, "license": "Unlicense (public domain)",
                                    "source": "https://github.com/Toxblh/MTMR-presets"})
+            if path == "/api/preset-elements":
+                els = presets.list_elements()
+                builtin = [{"id": k, "name": v["name"], "description": v["description"],
+                            "binds": v["matchBundleIds"] or v["matchUrlPatterns"]} for k, v in builtin_presets().items()]
+                return self._json({"elements": els, "builtin": builtin, "source": "https://github.com/Toxblh/MTMR-presets",
+                                   "presetCount": len({n for e in els for n in e["presets"]})})
+            if path in ("/api/preset-elements/item", "/api/preset-elements/image"):
+                eid = (parse_qs(urlsplit(self.path).query).get("id") or [""])[0]
+                try:
+                    if path.endswith("/item"):
+                        return self._json({"button": presets.element_button(eid)})
+                    data = presets.element_image(eid)
+                except KeyError:
+                    return self._error(HTTPStatus.NOT_FOUND, "no such element")
+                if not data:
+                    return self._error(HTTPStatus.NOT_FOUND, "element has no image")
+                ctype = "image/png" if data[:4] == b"\x89PNG" else "image/jpeg" if data[:2] == b"\xff\xd8" else "application/octet-stream"
+                return self._send(HTTPStatus.OK, data, ctype, extra={"Cache-Control": "max-age=3600"})
             if path == "/api/card":
                 return self._card(parse_qs(urlsplit(self.path).query))
             if path == "/api/cardart":
@@ -172,6 +224,9 @@ class Handler(BaseHTTPRequestHandler):
                 except icons.IconError as e:
                     return self._error(HTTPStatus.SERVICE_UNAVAILABLE, str(e))
                 return self._send(HTTPStatus.OK, data, "image/png", extra={"Cache-Control": "max-age=3600"})
+            if path == "/api/text/status":
+                from . import text
+                return self._json(text.status())
             if path == "/api/claude":
                 return self._json(claude_status())
             if path.startswith("/presets/"):
@@ -203,9 +258,46 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError) as e:
             return self._error(HTTPStatus.BAD_REQUEST, f"invalid JSON body: {e}")
         try:
+            if path == "/api/text/accept":
+                from .text import SUGGESTER
+                slot = body.get("slot")
+                if not isinstance(slot, int) or isinstance(slot, bool):
+                    return self._error(HTTPStatus.BAD_REQUEST, "slot: number required")
+                return self._json({"ok": SUGGESTER.accept(slot)})
+            if path == "/api/text/type":
+                from . import text
+                t = body.get("text")
+                # only texts configured on your buttons: this endpoint must not become a
+                # way for other programs to type with TouchFlex's Accessibility permission
+                if not isinstance(t, str) or t not in compiler.type_texts(store.load()):
+                    return self._error(HTTPStatus.FORBIDDEN, "not a text configured on a TouchFlex button")
+                try:
+                    text.type_text(t)
+                except RuntimeError as e:
+                    return self._error(HTTPStatus.CONFLICT, str(e))
+                return self._json({"ok": True})
+            if path == "/api/text/permission":
+                from . import text
+                return self._json(text.status(prompt=True))
+            if path == "/api/presets/cycle":
+                try:
+                    st, res = cycle_preset(body.get("profile"), body.get("to"))
+                except KeyError:
+                    return self._error(HTTPStatus.NOT_FOUND, "no such profile")
+                return self._json(dict(res, store=st, widths=preview(st), layout=layout(st)))
             if path == "/api/profiles" and self.command == "PUT":
+                # Which preset is live is changed only by /api/presets/cycle (the Touch Bar
+                # toggle can switch it while the editor is open with an older copy).
+                try:
+                    disk = {q["id"]: q for q in store.load()["profiles"]}
+                except (ValidationError, OSError, ValueError):
+                    disk = {}
+                for q in body.get("profiles") or [] if isinstance(body, dict) else []:
+                    d = disk.get(q.get("id")) if isinstance(q, dict) else None
+                    if d and len(q.get("morePresets") or []) == len(d.get("morePresets") or []):
+                        q["activePreset"] = d.get("activePreset", 0)
                 st = store.save(body)
-                return self._json({"store": st, "widths": preview(st)})
+                return self._json({"store": st, "widths": preview(st), "layout": layout(st)})
             if path == "/api/validate":
                 st = schema.normalize_store(body)
                 items = compiler.compile_items(st)
@@ -232,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif mode != "replace":
                     return self._error(HTTPStatus.BAD_REQUEST, "mode must be replace or merge")
                 st = store.save(incoming)
-                return self._json({"store": st, "widths": preview(st)})
+                return self._json({"store": st, "widths": preview(st), "layout": layout(st)})
             if path == "/api/apps/customize":
                 return self._customize_app(body)
             if path == "/api/screen-capture":
@@ -262,12 +354,12 @@ class Handler(BaseHTTPRequestHandler):
                     prof["enabled"] = not has_fb
                     cur["profiles"].append(prof)
                 st = store.save(cur)
-                return self._json({"store": st, "widths": preview(st), "warnings": warnings, "profileId": MY_PROFILE_ID})
+                return self._json({"store": st, "widths": preview(st), "layout": layout(st), "warnings": warnings, "profileId": MY_PROFILE_ID})
             if path == "/api/reset-defaults":
                 if body.get("confirm") is not True:
                     return self._error(HTTPStatus.BAD_REQUEST, "confirm: true required")
                 st = store.save(default_store())
-                return self._json({"store": st, "widths": preview(st)})
+                return self._json({"store": st, "widths": preview(st), "layout": layout(st)})
             return self._error(HTTPStatus.NOT_FOUND, "no such endpoint")
         except ValidationError as e:
             return self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "validation failed", e.problems)
@@ -300,7 +392,7 @@ class Handler(BaseHTTPRequestHandler):
             fb = next((i for i, p in enumerate(cur["profiles"]) if p["fallback"]), len(cur["profiles"]))
             cur["profiles"].insert(fb, prof)
         st = store.save(cur)
-        return self._json({"store": st, "widths": preview(st), "warnings": warnings, "profileId": prof["id"]})
+        return self._json({"store": st, "widths": preview(st), "layout": layout(st), "warnings": warnings, "profileId": prof["id"]})
 
     def _png(self, path):
         with open(path, "rb") as f:
@@ -369,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not p["enabled"]:
                     p["enabled"] = True
                     cur = store.save(cur)
-                return self._json({"store": cur, "widths": preview(cur), "profileId": p["id"], "created": False})
+                return self._json({"store": cur, "widths": preview(cur), "layout": layout(cur), "profileId": p["id"], "created": False})
         fb = next((p for p in cur["profiles"] if p["fallback"] and p["enabled"]), None)
         buttons = [dict(b) for b in (fb["buttons"] if fb else [])] or [
             {"id": "b1", "type": "widget", "widget": "escape", "label": "", "align": "left", "width": 64}]
@@ -388,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
         at = next((i for i, p in enumerate(cur["profiles"]) if p["fallback"]), len(cur["profiles"]))
         cur["profiles"].insert(at, prof)
         st = store.save(cur)
-        return self._json({"store": st, "widths": preview(st), "profileId": pid, "created": True})
+        return self._json({"store": st, "widths": preview(st), "layout": layout(st), "profileId": pid, "created": True})
 
     def _install_builtin(self, body):
         """Add a TouchFlex preset; it takes over its app/URL from other profiles."""
@@ -419,7 +511,7 @@ class Handler(BaseHTTPRequestHandler):
             fb = next((i for i, p in enumerate(cur["profiles"]) if p["fallback"]), len(cur["profiles"]))
             cur["profiles"].insert(fb, prof)
         st = store.save(cur)
-        return self._json({"store": st, "widths": preview(st), "profileId": prof["id"], "notes": notes})
+        return self._json({"store": st, "widths": preview(st), "layout": layout(st), "profileId": prof["id"], "notes": notes})
 
     def _card(self, q):
         """What a now-playing / Claude usage card shows: live text written by
@@ -588,6 +680,7 @@ def prewarm_icons():
 
 
 def serve(port=DEFAULT_PORT, watch=True):
+    os.environ["TOUCHFLEX_API_PORT"] = str(port)  # the preset toggle button calls back on this port
     threading.Thread(target=prewarm_icons, daemon=True, name="icon-prewarm").start()
     srv = make_server(port)
     stop = threading.Event()

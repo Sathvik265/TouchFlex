@@ -11,6 +11,10 @@ rm -rf "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources/app"
 
 swiftc -O -o "$OUT/Contents/MacOS/TouchFlex" "$HERE/app/main.swift"
+# the engine's AppleScript helper: the same binary, run with --osa-helper. Kept out of
+# Contents/MacOS so LaunchServices does not register it as a second TouchFlex app.
+mkdir -p "$OUT/Contents/Helpers"
+cp "$OUT/Contents/MacOS/TouchFlex" "$OUT/Contents/Helpers/touchflex-osa-helper"
 
 # engine, editor and preset library
 rsync -a --exclude __pycache__ --exclude '*.pyc' "$HERE/touchflex" "$HERE/web" "$HERE/presets" "$OUT/Contents/Resources/app/"
@@ -64,14 +68,28 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$OUT/Contents/Resources/AppIcon.icns"
 
-codesign --force --deep -s - "$OUT" >/dev/null 2>&1
+# Sign with a stable identity if there is one (TOUCHFLEX_SIGN_ID, else the first
+# "Apple Development" certificate): macOS ties the Accessibility / Automation
+# permissions to it, so they survive rebuilds. Ad-hoc signing (-) works too, but
+# every rebuild then looks like a new app and the permissions must be re-granted.
+SIGN_ID="${TOUCHFLEX_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+if [ -n "$SIGN_ID" ] && codesign --force --deep -s "$SIGN_ID" "$OUT" >/dev/null 2>&1; then
+  echo "signed with $SIGN_ID"
+else
+  codesign --force --deep -s - "$OUT" >/dev/null 2>&1
+  echo "signed ad-hoc (permissions reset on every rebuild)"
+fi
 echo "built $OUT"
 
 if [ "${1:-}" = "--install" ]; then
   DEST=/Applications
   [ -w "$DEST" ] || DEST="$HOME/Applications"
   mkdir -p "$DEST"
-  if pgrep -x TouchFlex >/dev/null; then osascript -e 'quit app id "local.touchflex.app"' || true; sleep 2; fi
+  if pgrep -x TouchFlex >/dev/null; then
+    # quit (restores plain MTMR); SIGTERM does the same if Apple Events can't reach it
+    osascript -e 'quit app id "local.touchflex.app"' 2>/dev/null || pkill -TERM -x TouchFlex || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x TouchFlex >/dev/null || break; sleep 1; done
+  fi
   rm -rf "$DEST/TouchFlex.app"
   cp -R "$OUT" "$DEST/TouchFlex.app"
   echo "installed $DEST/TouchFlex.app"

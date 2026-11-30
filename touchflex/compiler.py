@@ -18,13 +18,33 @@ Notes taken from MTMR's source (v0.28):
 
 `overrides` ({bundle_id: profile_id}) is used by the URL watcher: it moves
 one browser to the profile whose matchUrlPatterns matched the active tab.
+
+Shared items (see share_items): an item that is identical in several profiles
+is written once, with a matchAppId covering all of them. MTMR keeps a visible
+item's instance across app switches but creates a new one each time an item
+comes back on screen - and MTMR 0.28's brightness slider, clock, DnD, Night
+Shift and dark-mode widgets start a repeating timer that is never stopped, so
+every re-creation leaked a timer (the brightness one does a synchronous
+DisplayServices call on the main thread every 0.5 s). Sharing keeps one
+instance alive while you move between apps that all show it.
+
+Placement (button_zones): each element is "fixed" (MTMR's pinned left/right
+groups) or "scrollable" (MTMR's scrolling middle area).
 """
+import base64
 import copy
+import heapq
 import json
+import os
 import re
 
 from . import keys
-from .schema import BROWSERS, CARD_WIDGETS, TAB_WIDGETS, normalize_store
+from .schema import (BROWSERS, CARD_WIDGETS, TAB_WIDGETS, WIDGET_LOOK, element_align, normalize_store,
+                     preset_count)
+
+TOGGLE_ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "rainbow-apple.png")
+
+FIXED_MAX_PT = 1000  # pinned items that are wider than the bar cannot be reached: they scroll instead
 
 ITEM_SPACING_PT = 8  # rough gap between MTMR buttons (preview only)
 
@@ -109,6 +129,10 @@ def compile_action(a, trigger):
         out.update(action="appleScript", actionAppleScript={"inline": a["script"]})
     elif k == "openUrl":
         out.update(action="openUrl", url=a["url"])
+    elif k == "typeText":
+        # typed by TouchFlex's helper (MTMR can't type emoji / arbitrary text)
+        out.update(action="shellScript", executablePath="/bin/sh",
+                   shellArguments=["-c", api_command("/api/text/type", {"text": a["text"]})])
     return out
 
 
@@ -231,6 +255,7 @@ def compile_button(b, match, ctx=None):
     elif t == "widget":
         item["type"] = WIDGET_TYPES.get(b["widget"], b["widget"])
         item.update(b.get("params") or {})
+        _widget_look(ctx, b, item)
     else:  # pragma: no cover - schema guarantees the type
         raise ValueError(t)
     if t != "widget":
@@ -252,6 +277,23 @@ def compile_button(b, match, ctx=None):
     return item
 
 
+def _widget_look(ctx, b, item):
+    """Background, border, icon and label of one of MTMR's own widgets - only
+    what that widget keeps (schema.WIDGET_LOOK)."""
+    look = WIDGET_LOOK.get(b["widget"], set())
+    icon = b.get("icon")
+    if "label" in look and (b.get("label") or (icon and icon["kind"] == "emoji")):
+        item["title"] = _title(b)
+    if "icon" in look and icon and icon["kind"] != "emoji":
+        img = _image_for(ctx, b)
+        if img:
+            item["image"] = img
+    if "color" in look and b.get("color"):
+        item["background"] = b["color"]
+    if "border" in look and b.get("border") in ("on", "off"):
+        item["bordered"] = b["border"] == "on"
+
+
 def _render_jobs(store, patterns):
     jobs = set()
     st = store.get("settings", {})
@@ -260,7 +302,8 @@ def _render_jobs(store, patterns):
             continue
         ctx = Ctx(st, p, {}, None)
         for b in p["buttons"]:
-            if b.get("icon") and b["icon"]["kind"] == "sf" and b["type"] != "widget":
+            if b.get("icon") and b["icon"]["kind"] == "sf" and (
+                    b["type"] != "widget" or "icon" in WIDGET_LOOK.get(b["widget"], ())):
                 job = _sf_job(ctx, b)
                 if job:
                     jobs.add(job)
@@ -279,6 +322,7 @@ def compile_items(store, overrides=None, warnings=None):
     """Return the list of MTMR item dicts. `store` must be normalised.
     Non-fatal problems (e.g. an icon that could not be resized) are appended
     to `warnings` when given."""
+    store = with_active(store)
     patterns = profile_patterns(store, overrides)
     rendered = {}
     jobs = _render_jobs(store, patterns)
@@ -289,20 +333,269 @@ def compile_items(store, overrides=None, warnings=None):
         except icons.IconError as e:
             if warnings is not None:
                 warnings.append(f"SF Symbols not resized: {e}")
-    items = []
+    entries = []
     for p in store["profiles"]:
         pat = patterns.get(p["id"])
         if not p["enabled"] or pat is None:
             continue
         ctx = Ctx(store.get("settings", {}), p, rendered, warnings)
-        for b in p["buttons"]:
+        zones, overflow = button_zones(p)
+        if overflow:
+            ctx.warn(f"'{p['name']}': the fixed items are wider than the Touch Bar, so its fixed middle items scroll")
+        for b, zone in zip(p["buttons"], zones):
             if b["type"] == "widget" and b["widget"] in TAB_WIDGETS:
-                items.extend(_tab_items(ctx, b, p, pat, overrides or {}))
+                out = _tab_items(ctx, b, p, pat, overrides or {})
             elif b["type"] == "widget" and b["widget"] in CARD_WIDGETS:
-                items.extend(_card_items(ctx, b, p, pat, overrides or {}))
+                out = _card_items(ctx, b, p, pat, overrides or {})
+            elif b["type"] == "widget" and b["widget"] == "presetToggle":
+                out = [_toggle_item(ctx, b, p, pat)]
+            elif b["type"] == "widget" and b["widget"] == "textSuggest":
+                out = _suggest_items(ctx, b, pat)
             else:
-                items.append(compile_button(b, pat, ctx))
-    return items
+                out = [compile_button(b, pat, ctx)]
+            for it in out:
+                it["align"] = zone
+                if b["type"] in ("widget", "mtmr"):
+                    _add_long_press(it, b)
+                entries.append((p["id"], it))
+    return share_items(entries)
+
+
+def with_active(store):
+    """The store with every profile's `buttons` set to its live preset."""
+    profs = []
+    for p in store["profiles"]:
+        k = p.get("activePreset") or 0
+        more = p.get("morePresets") or []
+        profs.append(dict(p, buttons=more[k - 1]["buttons"]) if 0 < k <= len(more) else p)
+    return dict(store, profiles=profs)
+
+
+def toggle_icon_b64():
+    with open(TOGGLE_ICON_PATH, "rb") as f:
+        return base64.b64encode(f.read()).decode()
+
+
+def api_command(path, body):
+    """Shell command that POSTs `body` to the running TouchFlex server (how
+    Touch Bar buttons reach TouchFlex). The JSON is shell-quoted."""
+    import shlex
+    from .paths import api_port
+    return ("/usr/bin/curl -s -m 5 -X POST -H 'X-TouchFlex: 1' -H 'Content-Type: application/json' "
+            f"-d {shlex.quote(json.dumps(body, ensure_ascii=False))} http://127.0.0.1:{api_port()}{path} >/dev/null 2>&1")
+
+
+def cycle_command(profile_id):
+    """Shell command the preset toggle runs: show the profile's next preset."""
+    return api_command("/api/presets/cycle", {"profile": profile_id})
+
+
+def _toggle_item(ctx, b, p, match):
+    """presetToggle -> a static button (rainbow Apple by default). With
+    showNumber it also says which preset is live ("2/3"; items.json is
+    rewritten on every switch, so the label stays true)."""
+    n, k = preset_count(p), p.get("activePreset") or 0
+    params = b.get("params") or {}
+    numbered = params.get("showNumber", False) and n > 1  # optional "2/3" label
+    item = {"type": "staticButton", "title": f"{k + 1}/{n}" if numbered else ""}
+    img = _image_for(ctx, b) if b.get("icon") else None
+    if not img:
+        size = ctx.pick(b, "iconSize")
+        data = toggle_icon_b64()
+        img = {"base64": _sized_b64(ctx, data, size) if size else data}
+    item["image"] = img
+    item["width"] = ctx.scale_width(b.get("width") or (72 if numbered else 44))
+    item["bordered"] = b.get("bordered", True)
+    if b.get("color"):
+        item["background"] = b["color"]
+    item["actions"] = [{"trigger": "singleTap", "action": "shellScript", "executablePath": "/bin/sh",
+                        "shellArguments": ["-c", cycle_command(p["id"])]}]
+    item["matchAppId"] = match
+    return item
+
+
+SUGGEST_SLOT_W = 120
+SUGGEST_BG = "#3a3a3c"
+
+
+def _suggest_items(ctx, b, match):
+    """textSuggest -> N borderless script buttons, each showing one line of
+    cards/suggest.txt (written by text.Suggester); tap = replace the word."""
+    from .text import suggest_file
+    params = b.get("params") or {}
+    n = int(params.get("slots", 3))
+    every = float(params.get("refreshInterval", 0.5))  # MTMR re-reads the slots this often (cost ~ 1/every)
+    w = ctx.scale_width(b.get("width") or SUGGEST_SLOT_W)
+    out = []
+    for i in range(1, n + 1):
+        script = ('set s to ""\n'
+                  f'try\n  set s to read (POSIX file "{suggest_file()}") as «class utf8»\nend try\n'
+                  'set ls to paragraphs of s\n'
+                  f'if (count of ls) < {i} then return " "\n'
+                  f'set t to item {i} of ls\n'
+                  'if t is "" then return " "\n'
+                  'return t')
+        out.append({"type": "appleScriptTitledButton", "source": {"inline": script}, "refreshInterval": every,
+                    "width": w, "background": b.get("color") or SUGGEST_BG, "matchAppId": match,
+                    "actions": [{"trigger": "singleTap", "action": "shellScript", "executablePath": "/bin/sh",
+                                 "shellArguments": ["-c", api_command("/api/text/accept", {"slot": i - 1})]}]})
+    return out
+
+
+def text_widgets(store, overrides=None):
+    """{profile id: number of suggestion slots} for profiles with the widget (live preset)."""
+    out = {}
+    for p in with_active(store)["profiles"]:
+        if p["enabled"]:
+            for b in p["buttons"]:
+                if b["type"] == "widget" and b["widget"] == "textSuggest":
+                    out[p["id"]] = max(out.get(p["id"], 0), int((b.get("params") or {}).get("slots", 3)))
+    return out
+
+
+def type_texts(store):
+    """Every text a "type text" action may type (the /api/text/type allow-list)."""
+    out = set()
+    for p in store["profiles"]:
+        for bs in [p["buttons"]] + [m["buttons"] for m in p.get("morePresets") or []]:
+            for b in bs:
+                for key in ("action", "longAction"):
+                    a = b.get(key) or {}
+                    if a.get("kind") == "typeText":
+                        out.add(a["text"])
+    return out
+
+
+def _add_long_press(item, b):
+    """A widget's own long-press action (e.g. lock the screen from the clock).
+    MTMR runs every action with a matching trigger, so a widget that already
+    has a long press (music: next track, pomodoro: break) does both."""
+    a = compile_action(b.get("longAction") or {"kind": "none"}, "longTap")
+    if a:
+        item["actions"] = list(item.get("actions") or []) + [a]
+
+
+def button_zones(profile):
+    """MTMR align for each of the profile's elements -> ([zone], overflowed).
+
+    scrollable -> "center" (MTMR's scroll area). fixed + left/right -> that
+    side. fixed + center -> pinned next to the scroll area: the right group
+    if it comes after every scrollable element, else the left group. If the
+    pinned items would not fit on the bar, the fixed middle ones scroll after
+    all (nothing becomes unreachable)."""
+    def zones(pin_middle):
+        btns = profile["buttons"]
+        scrolls = [b.get("scroll") == "scrollable" or (element_align(b) == "center" and not pin_middle) for b in btns]
+        last_scroll = max((i for i, sc in enumerate(scrolls) if sc), default=-1)
+        out = []
+        for i, b in enumerate(btns):
+            align = element_align(b)
+            if scrolls[i]:
+                out.append("center")
+            elif align != "center":
+                out.append(align)
+            else:
+                out.append("right" if 0 <= last_scroll < i else "left")
+        return out
+    z = zones(True)
+    pinned = sum(estimate_width(b) + ITEM_SPACING_PT for b, zz in zip(profile["buttons"], z) if zz != "center")
+    if pinned > FIXED_MAX_PT and any(element_align(b) == "center" and b.get("scroll") != "scrollable"
+                                     for b in profile["buttons"]):
+        return zones(False), True
+    return z, False
+
+
+def _item_sig(it):
+    return json.dumps({k: v for k, v in it.items() if k != "matchAppId"}, sort_keys=True, ensure_ascii=False)
+
+
+def share_items(entries):
+    """[(group, item)] in order -> MTMR item list in which an item that is
+    identical (apart from matchAppId) in several groups appears once, with the
+    groups' matchAppIds OR-ed. Items of different groups never show together,
+    so only the order inside each group matters; merges that would contradict
+    some group's order are skipped (topological sort over the groups' chains)."""
+    n = len(entries)
+    if n < 2:
+        return [it for _, it in entries]
+    keys_, seen = [], {}
+    for g, it in entries:
+        sig = _item_sig(it)
+        occ = seen.get((g, sig), 0)
+        seen[(g, sig)] = occ + 1
+        keys_.append((sig, occ))
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    chains = {}
+    for i, (g, _) in enumerate(entries):
+        chains.setdefault(g, []).append(i)
+
+    def order():
+        """Topological order of node roots, or None if the chains conflict."""
+        succ, indeg, first = {}, {}, {}
+        for i in range(n):
+            r = find(i)
+            indeg.setdefault(r, 0)
+            first[r] = min(first.get(r, i), i)
+        for chain in chains.values():
+            for a, b in zip(chain, chain[1:]):
+                ra, rb = find(a), find(b)
+                if ra == rb:
+                    return None
+                if rb not in succ.setdefault(ra, set()):
+                    succ[ra].add(rb)
+                    indeg[rb] += 1
+        heap = [(first[r], r) for r, d in indeg.items() if d == 0]
+        heapq.heapify(heap)
+        out = []
+        while heap:
+            _, r = heapq.heappop(heap)
+            out.append(r)
+            for s2 in succ.get(r, ()):
+                indeg[s2] -= 1
+                if indeg[s2] == 0:
+                    heapq.heappush(heap, (first[s2], s2))
+        return out if len(out) == len(indeg) else None
+
+    by_key = {}
+    for i, k in enumerate(keys_):
+        by_key.setdefault(k, []).append(i)
+    for k, idxs in by_key.items():
+        groups = {entries[i][0] for i in idxs}
+        if len(groups) < 2:
+            continue
+        for i in idxs[1:]:
+            ri, r0 = find(i), find(idxs[0])
+            if ri == r0:
+                continue
+            saved = parent[:]
+            parent[ri] = r0
+            if order() is None:
+                parent[:] = saved  # would break some profile's order: keep separate
+    roots = order() or list(range(n))
+    members = {}
+    for i in range(n):
+        members.setdefault(find(i), []).append(i)
+    out = []
+    for r in roots:
+        idxs = members[r]
+        item = copy.deepcopy(entries[idxs[0]][1])
+        pats = []
+        for i in idxs:
+            m = entries[i][1].get("matchAppId")
+            if m and m not in pats:
+                pats.append(m)
+        if len(pats) > 1:
+            # every profile pattern starts with ^; keep the shared one anchored the same way
+            item["matchAppId"] = "^(?:" + "|".join("(?:" + (m[1:] if m.startswith("^") else ".*?" + m) + ")" for m in pats) + ")"
+        out.append(item)
+    return out
 
 
 TAB_DEFAULT_WIDTH = {"tabIcons": 40, "tabPreviews": 110}
@@ -443,6 +736,7 @@ def media_browsers(profile, overrides=None):
 def card_widgets(store, overrides=None):
     """Cards the agent must keep drawn: [{kind, source, width, style, params, profile, browsers}]."""
     out, seen = [], set()
+    store = with_active(store)
     st = store.get("settings", {})
     for p in store["profiles"]:
         if not p["enabled"]:
@@ -475,7 +769,7 @@ def card_widgets(store, overrides=None):
 def tab_widgets(store):
     """{browser bundle id: {"kinds": {...}, "max": n, "capture": bool}} for the URL/tab watcher."""
     out = {}
-    for p in store["profiles"]:
+    for p in with_active(store)["profiles"]:
         if not p["enabled"]:
             continue
         for b in p["buttons"]:
@@ -534,15 +828,29 @@ def url_profile_for(store, url):
 
 def estimate_width(b):
     """Approximate width in points, used by the UI preview only."""
-    if b.get("width"):
-        return b["width"]
     t = b["type"]
+    if b.get("width"):
+        if t == "widget" and b["widget"] in TAB_WIDGETS:
+            return int((b.get("params") or {}).get("maxTabs", 8)) * (b["width"] + 1)
+        return b["width"]
     if t == "mtmr":
         w = b["item"].get("width")
         return w if isinstance(w, (int, float)) and not isinstance(w, bool) else 60
     if t in ("volume", "brightness"):
         return 180
     if t == "widget":
-        return {"escape": 64, "time": 70, "music": 160, "network": 80}.get(b["widget"], 50)
+        params = b.get("params") or {}
+        w = b["widget"]
+        if w in TAB_WIDGETS:
+            return int(params.get("maxTabs", 8)) * ((40 if w == "tabIcons" else 110) + 1)
+        if w == "nowPlaying":
+            return 330
+        if w == "claudeUsage":
+            return 260 if params.get("style") == "big" else 320
+        if w == "player":
+            return 56 if params.get("control", "playPause") == "playPause" else 44
+        if w == "textSuggest":
+            return int(params.get("slots", 3)) * ((b.get("width") or SUGGEST_SLOT_W) + 1)
+        return {"escape": 64, "time": 70, "music": 160, "network": 80, "dock": 220, "presetToggle": 72}.get(w, 50)
     text = _title(b) if t == "button" else "…"
     return max(44, 16 + 8 * len(text) + (22 if b.get("icon") and b["icon"]["kind"] != "emoji" else 0))

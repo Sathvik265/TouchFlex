@@ -4,12 +4,23 @@ needs no third-party Python packages (pyobjc is not installed here).
   lsappinfo  - frontmost app / running apps (no permission prompt)
   plistlib   - installed apps' bundle ids
   osascript  - active browser tab URL (needs Automation permission)
+
+Inside TouchFlex.app the engine gets TOUCHFLEX_HELPER (the app's own binary):
+`TouchFlex --osa-helper` stays running and executes AppleScript with
+NSAppleScript (scripts compiled once and cached) and answers "which app is in
+front" from NSWorkspace. That replaces an osascript/lsappinfo launch per call
+(~40-80 ms CPU each, several per second) with ~1-5 ms. Without the helper
+(e.g. `python3 -m touchflex serve`) the stock tools are used as before.
 """
 import glob
+import json
+import logging
 import os
 import plistlib
+import queue
 import re
 import subprocess
+import threading
 import time
 
 from .schema import BROWSERS
@@ -18,7 +29,113 @@ LSAPPINFO = "/usr/bin/lsappinfo"
 OSASCRIPT = "/usr/bin/osascript"
 
 
+log = logging.getLogger("touchflex")
+
+
+class OsaHelper:
+    """Client for `TouchFlex --osa-helper` (one JSON request/reply per line)."""
+
+    def __init__(self, exe):
+        self.exe = exe
+        self.lock = threading.Lock()
+        self.proc = None
+        self.replies = None
+        self.failures = 0
+
+    def _start(self):
+        self.proc = subprocess.Popen([self.exe, "--osa-helper"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, bufsize=0)
+        q = self.replies = queue.Queue()
+        out = self.proc.stdout
+
+        def pump():
+            for line in iter(out.readline, b""):
+                q.put(line)
+            q.put(None)
+        threading.Thread(target=pump, name="osa-helper", daemon=True).start()
+
+    def _kill(self):
+        if self.proc:
+            try:
+                self.proc.kill()
+                self.proc.wait(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            for f in (self.proc.stdin, self.proc.stdout):
+                try:
+                    f.close()
+                except OSError:
+                    pass
+        self.proc = self.replies = None
+
+    def call(self, req, timeout):
+        """-> reply dict, or None if the helper is unusable / timed out."""
+        with self.lock:
+            if self.failures >= 5:
+                return None
+            if self.proc is None or self.proc.poll() is not None:
+                try:
+                    self._start()
+                except OSError as e:
+                    self.failures = 5
+                    log.warning("osa helper unavailable: %s", e)
+                    return None
+            try:
+                self.proc.stdin.write(json.dumps(req).encode() + b"\n")
+                line = self.replies.get(timeout=timeout)
+                if line is None:
+                    raise OSError("helper exited")
+                reply = json.loads(line)
+                self.failures = 0
+                return reply
+            except queue.Empty:
+                # a hung Apple Event: restart the helper so later calls are not blocked
+                self._kill()
+                return {"ok": False, "err": "timeout", "num": -1712}
+            except (OSError, ValueError) as e:
+                self._kill()
+                self.failures += 1
+                log.warning("osa helper failed (%s); restarting", e)
+                return None
+
+
+_helper = None
+_helper_lock = threading.Lock()
+
+
+def helper():
+    global _helper
+    exe = os.environ.get("TOUCHFLEX_HELPER")
+    if not exe or not os.access(exe, os.X_OK):
+        return None
+    with _helper_lock:
+        if _helper is None or _helper.exe != exe:
+            _helper = OsaHelper(exe)
+        return _helper
+
+
+def run_applescript(script, timeout=3.0):
+    """Run AppleScript -> (ok, stdout_text, stderr_text). stderr mimics
+    osascript ("... (-1743)") so callers can match error numbers."""
+    h = helper()
+    if h is not None:
+        r = h.call({"op": "osa", "src": script}, timeout)
+        if r is not None:
+            if r.get("ok"):
+                return True, str(r.get("out", "")), ""
+            if r.get("err") == "timeout":
+                raise subprocess.TimeoutExpired("osa-helper", timeout)
+            return False, "", f"execution error: {r.get('err', '')} ({r.get('num', -2700)})"
+    r = subprocess.run([OSASCRIPT, "-e", script], capture_output=True, text=True, timeout=timeout)
+    return r.returncode == 0, r.stdout.rstrip("\n"), r.stderr.strip()
+
+
 def frontmost_bundle_id():
+    h = helper()
+    if h is not None:
+        r = h.call({"op": "front"}, 2.0)
+        if r is not None and r.get("ok"):
+            return r.get("out") or None
     # `lsappinfo info ... front` (literal "front") prints nothing: the ASN of
     # the front app has to be looked up first with `lsappinfo front`.
     try:
@@ -163,14 +280,14 @@ def browser_url(bundle_id, timeout=2.0):
               f'  return URL of {tab} of front window\n'
               'end tell')
     try:
-        r = subprocess.run([OSASCRIPT, "-e", script], capture_output=True, text=True, timeout=timeout)
+        ok, out, err = run_applescript(script, timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    if r.returncode != 0:
-        if "-1743" in r.stderr:  # errAEEventNotPermitted
+    if not ok:
+        if "-1743" in err:  # errAEEventNotPermitted
             raise AutomationDenied(bundle_id)
         return None
-    url = r.stdout.strip()
+    url = out.strip()
     return url or None
 
 
@@ -202,16 +319,16 @@ def browser_tabs(bundle_id, timeout=6.0):
               'set AppleScript\'s text item delimiters to ""\n'
               'return a & (ASCII character 29) & uj & (ASCII character 29) & tj')
     try:
-        r = subprocess.run([OSASCRIPT, "-e", script], capture_output=True, text=True, timeout=timeout)
+        ok, out, err = run_applescript(script, timeout)
     except subprocess.TimeoutExpired:
         raise TabsError(f"{bundle_id} did not answer within {timeout:.0f} s")
     except OSError as e:
         raise TabsError(str(e))
-    if r.returncode != 0:
-        if "-1743" in r.stderr:
+    if not ok:
+        if "-1743" in err:
             raise AutomationDenied(bundle_id)
-        raise TabsError(r.stderr.strip()[-200:] or f"osascript exit {r.returncode}")
-    return parse_tabs(r.stdout)
+        raise TabsError(err[-200:] or "AppleScript failed")
+    return parse_tabs(out)
 
 
 def parse_tabs(text):

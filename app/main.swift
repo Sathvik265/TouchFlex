@@ -2,11 +2,17 @@
 //
 //  * Launch: starts the engine (python3 -m touchflex serve, bundled in
 //    Contents/Resources/app) and applies your profiles to MTMR.
-//  * The editor opens in its own window (WKWebView on 127.0.0.1).
+//  * The editor opens in its own window (WKWebView on 127.0.0.1). While it is
+//    open TouchFlex has a Dock icon and is in ⌘Tab; closing it frees the web
+//    view (and its WebContent process) and goes back to menu-bar only.
+//  * `Contents/Helpers/touchflex-osa-helper --osa-helper` (this same binary,
+//    started by the engine): a long-lived AppleScript
+//    runner, so the engine does not launch osascript/lsappinfo every second.
 //  * Quit: restores your plain MTMR configuration (the items.json you had
 //    before TouchFlex, or your later edits to it) and stops the engine, so
 //    only normal MTMR is left running.
 import AppKit
+import ApplicationServices
 import WebKit
 
 let PORT = Int(ProcessInfo.processInfo.environment["TOUCHFLEX_PORT"] ?? "") ?? 8765  // override only for testing
@@ -100,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         var env = ProcessInfo.processInfo.environment
         env["PYTHONPATH"] = appDir
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        // The helper is a copy of this binary in Contents/Helpers: run from there it is not
+        // registered as a second "TouchFlex" app (which broke `quit app id …` and ⌘Tab).
+        let helper = Bundle.main.bundlePath + "/Contents/Helpers/touchflex-osa-helper"
+        if FileManager.default.isExecutableFile(atPath: helper) { env["TOUCHFLEX_HELPER"] = helper }
         p.environment = env
         p.standardOutput = log
         p.standardError = log
@@ -190,17 +200,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             webView = wv
             wv.load(URLRequest(url: URL(string: BASE + "/")!))
         }
-        // menu-bar only: no Dock icon, even while the editor is open
+        // Dock icon + ⌘Tab only while the editor window exists
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// Hidden main menu so ⌘C/⌘V/⌘X/⌘A/⌘Z and ⌘W work in the editor without a Dock icon.
+    /// Closing the editor drops the window and the web view, so the WebContent
+    /// process exits and the editor page stops polling; the app goes back to
+    /// menu-bar only (no Dock icon, not in ⌘Tab).
+    func windowWillClose(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        webView?.stopLoading()
+        webView?.uiDelegate = nil
+        webView?.navigationDelegate = nil
+        window?.contentView = nil
+        window?.delegate = nil
+        webView = nil
+        window = nil
+        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
+    }
+
+    @objc func closeEditor(_ sender: Any?) { window?.performClose(sender) }
+
+    /// Main menu (visible while the editor is open): app menu, Edit (so
+    /// ⌘C/⌘V/⌘X/⌘A/⌘Z work in the web view) and Window.
     private func buildKeyMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: "About TouchFlex", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Close Editor", #selector(closeEditor), "w"))
+        appMenu.addItem(withTitle: "Hide TouchFlex", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Quit TouchFlex (restore plain MTMR)", #selector(quit), "q"))
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
@@ -208,12 +242,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
+        let winItem = NSMenuItem()
+        let win = NSMenu(title: "Window")
+        win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        win.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        winItem.submenu = win
+        main.addItem(winItem)
+        NSApp.windowsMenu = win
         NSApp.mainMenu = main
     }
 
@@ -294,6 +336,237 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         NSApp.activate(ignoringOtherApps: true)
         a.runModal()
     }
+}
+
+// MARK: text tools (suggestions widget, typing emoji / snippets)
+// Need TouchFlex to be allowed under Privacy & Security > Accessibility.
+// Only the up-to-48 characters before the caret of the focused text field are
+// read, never password fields, and nothing is stored.
+
+func axTrusted(prompt: Bool) -> Bool {
+    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    return AXIsProcessTrustedWithOptions([key: prompt] as CFDictionary)
+}
+
+/// Text just before the caret in the focused field, or nil (no field, a
+/// selection instead of a caret, a secure field, or no permission).
+func focusedElement() -> AXUIElement? {
+    // Ask the frontmost app first: the system-wide lookup fails (-25204) for
+    // Catalyst/SwiftUI apps such as WhatsApp, and can wait for a timeout.
+    var candidates: [AXUIElement] = []
+    if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+        let app = AXUIElementCreateApplication(pid)
+        // Chromium/Electron apps build their accessibility tree only when asked to
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        candidates.append(app)
+    }
+    candidates.append(AXUIElementCreateSystemWide())
+    for c in candidates {
+        AXUIElementSetMessagingTimeout(c, 0.3)
+        var f: CFTypeRef?
+        if AXUIElementCopyAttributeValue(c, kAXFocusedUIElementAttribute as CFString, &f) == .success,
+           let fe = f, CFGetTypeID(fe) == AXUIElementGetTypeID() {
+            let el = fe as! AXUIElement
+            AXUIElementSetMessagingTimeout(el, 0.3)
+            return el
+        }
+    }
+    return nil
+}
+
+func textBeforeCaret() -> String? {
+    guard let el = focusedElement() else { return nil }
+    var sub: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub)
+    if (sub as? String) == (kAXSecureTextFieldSubrole as String) { return nil }
+    var rv: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, &rv) == .success,
+          let r = rv, CFGetTypeID(r) == AXValueGetTypeID() else { return nil }
+    var range = CFRange()
+    guard AXValueGetValue(r as! AXValue, .cfRange, &range), range.length == 0, range.location >= 0 else { return nil }
+    let loc = range.location
+    let start = max(0, loc - 48)
+    var want = CFRange(location: start, length: loc - start)
+    if want.length == 0 { return "" }
+    if let q = AXValueCreate(.cfRange, &want) {
+        var out: CFTypeRef?
+        if AXUIElementCopyParameterizedAttributeValue(el, kAXStringForRangeParameterizedAttribute as CFString, q, &out) == .success,
+           let s = out as? String { return s }
+    }
+    var v: CFTypeRef?
+    if AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) == .success, let s = v as? String {
+        let ns = s as NSString
+        if loc <= ns.length { return ns.substring(with: NSRange(location: start, length: loc - start)) }
+    }
+    return nil
+}
+
+/// The word being typed: letters (and apostrophes) right before the caret.
+func partialWord(_ before: String) -> String {
+    var chars: [Character] = []
+    for ch in before.reversed() {
+        if ch.isLetter || ch == "'" || ch == "\u{2019}" { chars.append(ch) } else { break }
+    }
+    return String(chars.reversed())
+}
+
+func matchCase(_ s: String, like w: String) -> String {
+    if w.count > 1, w == w.uppercased() { return s.uppercased() }
+    if let f = w.first, f.isUppercase, let g = s.first { return g.uppercased() + s.dropFirst() }
+    return s
+}
+
+/// QuickType-like: the spelling correction (if the word is misspelled), then
+/// guesses and completions from macOS's spell checker; at most `limit`.
+func wordSuggestions(_ word: String, limit: Int) -> [String] {
+    guard word.count >= 2 else { return [] }
+    let sc = NSSpellChecker.shared
+    let range = NSRange(location: 0, length: (word as NSString).length)
+    let lang = sc.language()
+    let miss = sc.checkSpelling(of: word, startingAt: 0).location != NSNotFound
+    let comps = sc.completions(forPartialWordRange: range, in: word, language: lang, inSpellDocumentWithTag: 0) ?? []
+    var fixes: [String] = []
+    if miss {
+        if let c = sc.correction(forWordRange: range, in: word, language: lang, inSpellDocumentWithTag: 0) { fixes.append(c) }
+        fixes += sc.guesses(forWordRange: range, in: word, language: lang, inSpellDocumentWithTag: 0) ?? []
+    }
+    // a half-typed word ("Hel") is better finished ("Hello") than corrected ("Hey"):
+    // best completion first, then the correction, then the rest
+    // ...unless that completion is a long way off ("teh" -> "the", not "tehsildar")
+    var cands: [String]
+    if comps.isEmpty || (!fixes.isEmpty && comps[0].count - word.count > 3) { cands = fixes.prefix(1) + comps + fixes.dropFirst() }
+    else { cands = [comps[0]] + fixes.prefix(1) + comps.dropFirst() + fixes.dropFirst() }
+    var seen = Set<String>(), out: [String] = []
+    for c in cands where !c.isEmpty && !c.contains(".") && c.lowercased() != word.lowercased() && !seen.contains(c.lowercased()) {
+        seen.insert(c.lowercased())
+        out.append(matchCase(c, like: word))
+        if out.count == limit { break }
+    }
+    return out
+}
+
+private let keySource = CGEventSource(stateID: .combinedSessionState)
+
+func typeText(_ s: String) {
+    let u = Array(s.utf16)
+    var i = 0
+    while i < u.count {
+        let chunk = Array(u[i..<min(i + 16, u.count)])
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: keySource, virtualKey: 0, keyDown: down)
+            e?.flags = []
+            chunk.withUnsafeBufferPointer { e?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: $0.baseAddress) }
+            e?.post(tap: .cghidEventTap)
+        }
+        i += 16
+    }
+}
+
+func backspace(_ n: Int) {
+    for _ in 0..<n {
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: keySource, virtualKey: 51, keyDown: down)
+            e?.flags = []
+            e?.post(tap: .cghidEventTap)
+        }
+    }
+}
+
+// MARK: --osa-helper
+// One request per stdin line (JSON), one reply per stdout line:
+//   {"op":"osa","src":"<AppleScript>"} -> {"ok":true,"out":"<text>"} | {"ok":false,"err":"…","num":-1743}
+//   {"op":"front"}                     -> {"ok":true,"out":"<frontmost bundle id>"}
+// Compiled scripts are cached, so a repeated script costs one Apple Event, not
+// an osascript launch + compile. Exits when stdin closes (the engine quit).
+func runOsaHelper() -> Never {
+    var cache: [String: NSAppleScript] = [:]
+    var order: [String] = []
+    let out = FileHandle.standardOutput
+    func reply(_ obj: [String: Any]) {
+        var d = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"ok\":false}".utf8)
+        d.append(0x0a)
+        out.write(d)
+    }
+    func text(_ d: NSAppleEventDescriptor) -> String {
+        if d.descriptorType == typeAEList {
+            let n = d.numberOfItems
+            return n < 1 ? "" : (1...n).compactMap { d.atIndex($0).map(text) }.joined(separator: ", ")
+        }
+        return d.stringValue ?? ""
+    }
+    func run(_ src: String) -> [String: Any] {
+        var script = cache[src]
+        if script == nil {
+            guard let s = NSAppleScript(source: src) else { return ["ok": false, "err": "cannot create script", "num": -2700] }
+            var err: NSDictionary?
+            if !s.compileAndReturnError(&err) {
+                return ["ok": false, "err": err?[NSAppleScript.errorMessage] as? String ?? "compile error",
+                        "num": err?[NSAppleScript.errorNumber] as? Int ?? -2700]
+            }
+            cache[src] = s
+            order.append(src)
+            if order.count > 64 { cache.removeValue(forKey: order.removeFirst()) }
+            script = s
+        }
+        var err: NSDictionary?
+        let res = script!.executeAndReturnError(&err)
+        if let err = err {
+            return ["ok": false, "err": err[NSAppleScript.errorMessage] as? String ?? "execution error",
+                    "num": err[NSAppleScript.errorNumber] as? Int ?? -2700]
+        }
+        return ["ok": true, "out": text(res)]
+    }
+    Thread.detachNewThread {
+        while let line = readLine(strippingNewline: true) {
+            guard let data = line.data(using: .utf8),
+                  let req = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                reply(["ok": false, "err": "bad request", "num": -50]); continue
+            }
+            // NSAppleScript and NSWorkspace belong on the main thread
+            DispatchQueue.main.sync {
+                autoreleasepool {
+                    switch req["op"] as? String {
+                    case "front":
+                        reply(["ok": true, "out": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""])
+                    case "osa":
+                        reply(run(req["src"] as? String ?? ""))
+                    case "axTrusted":
+                        reply(["ok": true, "out": axTrusted(prompt: req["prompt"] as? Bool ?? false) ? "yes" : "no"])
+                    case "suggest":  // -> out: suggestions joined by "\n" (the typed word is not returned)
+                        let limit = max(1, min(5, req["limit"] as? Int ?? 3))
+                        let word = textBeforeCaret().map(partialWord) ?? ""
+                        reply(["ok": true, "out": wordSuggestions(word, limit: limit).joined(separator: "\n")])
+                    case "complete":  // spell-checker only (no Accessibility): for tests
+                        reply(["ok": true, "out": wordSuggestions(req["word"] as? String ?? "", limit: 5).joined(separator: "\n")])
+                    case "accept":   // replace the word being typed with `text` + space
+                        guard axTrusted(prompt: false), let text = req["text"] as? String else {
+                            reply(["ok": false, "err": "Accessibility not allowed", "num": -1719]); break
+                        }
+                        let word = textBeforeCaret().map(partialWord) ?? ""
+                        backspace(word.count)
+                        typeText(text + " ")
+                        reply(["ok": true, "out": ""])
+                    case "type":
+                        guard axTrusted(prompt: false), let text = req["text"] as? String else {
+                            reply(["ok": false, "err": "Accessibility not allowed", "num": -1719]); break
+                        }
+                        typeText(text)
+                        reply(["ok": true, "out": ""])
+                    default:
+                        reply(["ok": false, "err": "unknown op", "num": -50])
+                    }
+                }
+            }
+        }
+        exit(0)
+    }
+    RunLoop.main.run()
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().first == "--osa-helper" {
+    signal(SIGPIPE, SIG_IGN)
+    runOsaHelper()
 }
 
 // Quit cleanly (restore plain MTMR) on `kill` too; logout/shutdown go through applicationShouldTerminate.
