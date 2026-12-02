@@ -118,7 +118,8 @@ class HelperTextTest(HelperBase):
         self.assertEqual(self.s.current, [])
 
     def test_status_and_type(self):
-        self.assertEqual(text.status(), {"helper": True, "trusted": True})
+        st = text.status()
+        self.assertEqual((st["helper"], st["trusted"]), (True, True))
         text.type_text("👍")
         self.assertEqual(self.typed(), ["type:👍"])
 

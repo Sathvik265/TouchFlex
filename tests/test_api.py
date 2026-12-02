@@ -226,7 +226,8 @@ class ApiTest(SandboxTest):
 
     def test_builtin_preset_takes_over_app(self):
         _, body, _ = self.req("GET", "/api/presets")
-        self.assertEqual({b["id"] for b in body["builtin"]}, {"spotify-player", "music-player", "youtube-player", "claude-usage"})
+        self.assertEqual({b["id"] for b in body["builtin"]}, {"spotify-player", "music-player", "youtube-player", "claude-usage",
+                                                             "mail-app", "settings-app", "notion-app", "photos-app", "podcasts-app"})
         # make another profile own Apple Music first
         _, state, _ = self.req("GET", "/api/state")
         store = state["store"]

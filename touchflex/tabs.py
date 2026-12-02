@@ -248,15 +248,20 @@ def update_slots(bundle_id, active, tabs, kinds, max_slots, sources):
 TRANSPARENT_PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
 
 
-def slot_script(bundle_id, n, show_title, chars):
+def slot_script(bundle_id, n, show_title, chars, hide_while_typing=False):
     """AppleScript for slot n: returns {title, image key}; "" hides the slot.
 
     While the TouchFlex agent runs (heartbeat newer than 15 s) the slot reads the
     tab count and its title from slots.txt and shows its icon file ("img");
     the agent is the only thing asking the browser, once a second.
     If the agent is not running the icon files would be stale, so the slot asks
-    the browser for its title and shows it as text with a blank image ("off")."""
+    the browser for its title and shows it as text with a blank image ("off").
+    hide_while_typing: the slot also hides while the agent says you are typing
+    (text suggestions take its place; see text.py)."""
     from .cards import alive_file, ALIVE_SECONDS
+    from .text import typing_file
+    typing = (f'  try\n    if (read (POSIX file "{typing_file()}") as «class utf8») starts with "1" then return ""\n'
+              '  end try\n') if hide_while_typing else ""
     kind = BROWSERS[bundle_id]
     name = "title" if kind == "chromium" else "name"
     short = max(4, min(chars, 10))
@@ -268,6 +273,7 @@ def slot_script(bundle_id, n, show_title, chars):
         f'  set ok to ((current date) - (modification date of (info for (POSIX file "{alive_file()}")))) < {ALIVE_SECONDS}\n'
         'end try\n'
         'if ok then\n'
+        + typing +
         '  set s to ""\n'
         f'  try\n    set s to read (POSIX file "{slots_file(bundle_id)}") as «class utf8»\n  end try\n'
         '  if s is not "" then\n'
@@ -301,6 +307,8 @@ def tap_script(bundle_id, n):
 def slot_items(bundle_id, kind, params, width, color, align):
     """MTMR items for a tabIcons/tabPreviews widget in one browser."""
     file_kind = "icon" if kind == "tabIcons" else "preview"
+    swap = bool(params.get("swapWhileTyping"))
+    every = float(params.get("refreshInterval", 1))  # 0.5 s doubles MTMR's CPU for ~0.5 s faster swaps
     show_title = params.get("showTitles", kind == "tabPreviews")
     chars = int(params.get("titleChars", 14))
     items = []
@@ -308,8 +316,8 @@ def slot_items(bundle_id, kind, params, width, color, align):
         path = slot_path(bundle_id, file_kind, n)
         item = {
             "type": "appleScriptTitledButton",
-            "source": {"inline": slot_script(bundle_id, n, show_title, chars)},
-            "refreshInterval": float(params.get("refreshInterval", 1)),
+            "source": {"inline": slot_script(bundle_id, n, show_title, chars, swap)},
+            "refreshInterval": every,
             "image": {"filePath": path},
             "alternativeImages": {"img": {"filePath": path}, "off": {"base64": TRANSPARENT_PNG}},
             "align": align,

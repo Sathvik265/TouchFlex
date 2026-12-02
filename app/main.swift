@@ -374,32 +374,69 @@ func focusedElement() -> AXUIElement? {
     return nil
 }
 
-func textBeforeCaret() -> String? {
-    guard let el = focusedElement() else { return nil }
+struct Caret { let before: String?; let sig: Int; let fid: Int }
+
+let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+
+/// Is this element somewhere you can type (a text field / area, or an
+/// editable web element), and not a password field?
+func isEditable(_ el: AXUIElement) -> Bool {
     var sub: CFTypeRef?
     AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub)
-    if (sub as? String) == (kAXSecureTextFieldSubrole as String) { return nil }
-    var rv: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, &rv) == .success,
-          let r = rv, CFGetTypeID(r) == AXValueGetTypeID() else { return nil }
-    var range = CFRange()
-    guard AXValueGetValue(r as! AXValue, .cfRange, &range), range.length == 0, range.location >= 0 else { return nil }
-    let loc = range.location
-    let start = max(0, loc - 48)
-    var want = CFRange(location: start, length: loc - start)
-    if want.length == 0 { return "" }
-    if let q = AXValueCreate(.cfRange, &want) {
-        var out: CFTypeRef?
-        if AXUIElementCopyParameterizedAttributeValue(el, kAXStringForRangeParameterizedAttribute as CFString, q, &out) == .success,
-           let s = out as? String { return s }
-    }
-    var v: CFTypeRef?
-    if AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) == .success, let s = v as? String {
-        let ns = s as NSString
-        if loc <= ns.length { return ns.substring(with: NSRange(location: start, length: loc - start)) }
-    }
-    return nil
+    if (sub as? String) == (kAXSecureTextFieldSubrole as String) { return false }
+    var r: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &r)
+    let role = r as? String ?? ""
+    if textRoles.contains(role) { return true }
+    if role == "AXWebArea" { return false }  // the page itself (caret browsing), not a field
+    // Chromium / WebKit: contenteditable elements (Gmail, Notion, chat boxes)
+    var e: CFTypeRef?
+    if AXUIElementCopyAttributeValue(el, "AXEditableAncestor" as CFString, &e) == .success, e != nil { return true }
+    // other text views (Catalyst / custom): a caret you can move
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(el, kAXSelectedTextRangeAttribute as CFString, &settable) == .success && settable.boolValue
 }
+
+/// The caret in the focused text field, or nil (no field, password field, no
+/// permission). `before`: up to 48 characters before the caret (nil when text
+/// is selected); `sig` changes whenever the text or caret changes (typing);
+/// `fid` identifies the field. Only `before` is used here, for suggestions.
+func caret() -> Caret? {
+    guard let el = focusedElement(), isEditable(el) else { return nil }
+    var h = Hasher()
+    var rv: CFTypeRef?
+    var range = CFRange(location: -1, length: 0)
+    if AXUIElementCopyAttributeValue(el, kAXSelectedTextRangeAttribute as CFString, &rv) == .success,
+       let r = rv, CFGetTypeID(r) == AXValueGetTypeID() {
+        AXValueGetValue(r as! AXValue, .cfRange, &range)
+    }
+    var nc: CFTypeRef?
+    AXUIElementCopyAttributeValue(el, kAXNumberOfCharactersAttribute as CFString, &nc)
+    h.combine(range.location); h.combine(range.length); h.combine((nc as? Int) ?? -1)
+    var before: String? = nil
+    if range.length == 0, range.location >= 0 {
+        let loc = range.location
+        let start = max(0, loc - 48)
+        var want = CFRange(location: start, length: loc - start)
+        if want.length == 0 { before = "" }
+        else if let q = AXValueCreate(.cfRange, &want) {
+            var out: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(el, kAXStringForRangeParameterizedAttribute as CFString, q, &out) == .success,
+               let s = out as? String { before = s }
+        }
+        if before == nil {
+            var v: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &v) == .success, let s = v as? String {
+                let ns = s as NSString
+                if loc <= ns.length { before = ns.substring(with: NSRange(location: start, length: loc - start)) }
+            }
+        }
+    }
+    h.combine(before ?? "")
+    return Caret(before: before, sig: h.finalize(), fid: Int(bitPattern: UInt(CFHash(el))))
+}
+
+func textBeforeCaret() -> String? { caret()?.before }
 
 /// The word being typed: letters (and apostrophes) right before the caret.
 func partialWord(_ before: String) -> String {
@@ -533,9 +570,13 @@ func runOsaHelper() -> Never {
                     case "axTrusted":
                         reply(["ok": true, "out": axTrusted(prompt: req["prompt"] as? Bool ?? false) ? "yes" : "no"])
                     case "suggest":  // -> out: suggestions joined by "\n" (the typed word is not returned)
+                        // edit: the caret is in a text field; fid/sig: which field, and a hash that
+                        // changes as you type (how "typing started / stopped" is detected)
                         let limit = max(1, min(5, req["limit"] as? Int ?? 3))
-                        let word = textBeforeCaret().map(partialWord) ?? ""
-                        reply(["ok": true, "out": wordSuggestions(word, limit: limit).joined(separator: "\n")])
+                        let c = caret()
+                        let word = c?.before.map(partialWord) ?? ""
+                        reply(["ok": true, "out": wordSuggestions(word, limit: limit).joined(separator: "\n"),
+                               "edit": c != nil, "fid": c?.fid ?? 0, "sig": c?.sig ?? 0])
                     case "complete":  // spell-checker only (no Accessibility): for tests
                         reply(["ok": true, "out": wordSuggestions(req["word"] as? String ?? "", limit: 5).joined(separator: "\n")])
                     case "accept":   // replace the word being typed with `text` + space

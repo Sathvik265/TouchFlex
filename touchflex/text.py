@@ -10,10 +10,18 @@ Security > Accessibility:
     suggestions are written to disk (cards/suggest.txt), never your text.
   * tapping a slot asks the helper to replace the word being typed with it;
     "type text" buttons type their (fixed) text into the frontmost app.
+  * typing detection (tab widgets with "swap while typing"): the same poll
+    says whether the cursor is in a text field and gives a hash that changes
+    as the text / cursor change. Typing has *started* when that hash changes
+    in the focused field, and *stopped* when the cursor leaves the field or
+    nothing changed for `typingIdle` seconds. The state goes to
+    cards/typing.txt ("1"/"0"): the tab slots hide on "1", the suggestion
+    slots show on "1". No keystrokes are watched (no Input Monitoring).
 """
 import logging
 import os
 import threading
+import time
 
 from .cards import cards_dir
 
@@ -26,8 +34,12 @@ def suggest_file():
     return os.path.join(cards_dir(), "suggest.txt")
 
 
-def _write(text):
-    path = suggest_file()
+def typing_file():
+    return os.path.join(cards_dir(), "typing.txt")
+
+
+def _write(text, path=None):
+    path = path or suggest_file()
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(path + ".tmp", path)
@@ -42,13 +54,24 @@ class Suggester:
         self.lock = threading.Lock()
         self.trusted = None
         self._written = None
+        self.watch_idle = None   # None: no typing detection; else seconds idle = "stopped" (0: until the cursor leaves)
+        self.typing = False
+        self._fid = self._sig = None
+        self._changed_at = 0.0
+        self._typing_written = None
+        self.editing = None      # last poll: was the cursor in a text field? (diagnostics; no text kept)
+        self.polls = 0
 
-    def set_visible(self, slots):
-        """Called by the watcher: slots > 0 while a profile with the widget is in front."""
+    def set_visible(self, slots, watch_typing=None):
+        """Called by the watcher: slots > 0 while a profile with the widget is in
+        front; watch_typing (idle seconds) while one swaps tabs for suggestions."""
         slots = max(0, min(MAX_SLOTS, int(slots or 0)))
         if slots and not self.slots:
             self.wake.set()
         self.slots = slots
+        self.watch_idle = watch_typing if slots else None
+        if self.watch_idle is None:
+            self._set_typing(False)
         if slots and self.thread is None:
             self.thread = threading.Thread(target=self._loop, name="text-suggest", daemon=True)
             self.thread.start()
@@ -68,8 +91,37 @@ class Suggester:
             self._publish([])
             return
         r = h.call({"op": "suggest", "limit": self.slots}, 1.5)
-        sugg = [s for s in (r or {}).get("out", "").split("\n") if s] if r and r.get("ok") else []
+        ok = bool(r and r.get("ok"))
+        self.polls += 1
+        self.editing = ok and bool(r.get("edit"))
+        sugg = [s for s in (r or {}).get("out", "").split("\n") if s] if ok else []
+        if self.watch_idle is not None:
+            self.track(ok and bool(r.get("edit")), r.get("fid") if ok else None, r.get("sig") if ok else None)
         self._publish(sugg[: self.slots])
+
+    def track(self, editing, fid, sig, now=None):
+        """Typing started / stopped, from successive polls of the focused field."""
+        now = time.monotonic() if now is None else now
+        typing = self.typing
+        if not editing:
+            typing, self._fid, self._sig = False, None, None          # cursor left the text field
+        elif fid != self._fid:
+            self._fid, self._sig = fid, sig                           # another field: new baseline
+        elif sig != self._sig:
+            self._sig, self._changed_at, typing = sig, now, True      # text / cursor changed: typing
+        elif typing and self.watch_idle and now - self._changed_at >= self.watch_idle:
+            typing = False                                            # stopped typing
+        self._set_typing(typing)
+
+    def _set_typing(self, typing):
+        self.typing = typing
+        text = "1\n" if typing else "0\n"
+        if text != self._typing_written:
+            try:
+                _write(text, typing_file())
+                self._typing_written = text
+            except OSError as e:
+                log.warning("could not write typing state: %s", e)
 
     def _loop(self):
         while True:
@@ -120,4 +172,6 @@ def status(prompt=False):
     r = h.call({"op": "axTrusted", "prompt": bool(prompt)}, 5.0)
     trusted = bool(r and r.get("ok") and r.get("out") == "yes")
     SUGGESTER.trusted = trusted
-    return {"helper": True, "trusted": trusted}
+    return {"helper": True, "trusted": trusted, "watching": SUGGESTER.slots > 0,
+            "typingWatch": SUGGESTER.watch_idle is not None, "inTextField": SUGGESTER.editing,
+            "typing": SUGGESTER.typing, "polls": SUGGESTER.polls}

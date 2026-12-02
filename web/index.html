@@ -13,24 +13,26 @@
   <div class="brand"><span class="logo" aria-hidden="true"></span><h1>TouchFlex</h1></div>
   <div class="pills" id="pills"></div>
   <div class="actions">
-    <button id="btn-presets" class="ghost">Presets</button>
-    <button id="btn-export" class="ghost">Export</button>
-    <label class="ghost button" for="import-file">Import</label>
+    <button id="btn-ai" class="ghost" title="Describe buttons or a whole Touch Bar and let AI build it">✨ Build with AI</button>
+    <button id="btn-presets" class="ghost" title="Ready-made Touch Bars and single buttons">Browse presets</button>
     <input type="file" id="import-file" accept="application/json,.json" hidden>
-    <button id="btn-more" class="ghost" aria-haspopup="true" aria-expanded="false">More ▾</button>
+    <button id="btn-more" class="ghost" aria-haspopup="true" aria-expanded="false" title="Settings and recovery">More</button>
     <div class="menu" id="menu-more" hidden>
-      <button id="btn-settings">Global sizes &amp; colours…</button>
+      <button id="btn-export" title="Download all your profiles as one file">Back up my profiles</button>
+      <label class="button" for="import-file" title="Load profiles from a backup file">Load a backup…</label>
+      <hr>
+      <button id="btn-settings">Default sizes and colours…</button>
       <button id="btn-reimport-mine">Re-import my MTMR setup</button>
-      <button id="btn-view-json">View compiled items.json</button>
-      <button id="btn-reset">Reset to default profiles…</button>
-      <button id="btn-restore" class="danger">Restore original MTMR config…</button>
+      <button id="btn-view-json">Show the generated MTMR file</button>
+      <button id="btn-reset">Start over with the default profiles…</button>
+      <button id="btn-restore" class="danger">Put back my original MTMR setup…</button>
     </div>
-    <button id="btn-apply" class="primary">Apply now</button>
+    <button id="btn-apply" class="primary" title="Send your changes to the Touch Bar">Update Touch Bar</button>
   </div>
 </header>
 <div id="banner" class="banner" hidden></div>
 
-<main class="layout">
+<main class="layout shell">
   <aside class="sidebar">
     <div class="tabs side-tabs" role="tablist">
       <button role="tab" id="tab-profiles" aria-selected="true">Profiles</button>
@@ -39,10 +41,10 @@
     <div id="pane-profiles">
       <div class="side-head">
         <h2>Profiles</h2>
-        <button id="btn-add-profile" class="small">+ New</button>
+        <button id="btn-add-profile" class="small">New profile</button>
       </div>
       <ol id="profile-list" class="profile-list"></ol>
-      <p class="hint">Drag to reorder. Order matters only for URL profiles (first match wins).</p>
+      <p class="hint">Drag to reorder. Order only matters for website profiles: the first match wins.</p>
     </div>
     <div id="pane-apps" hidden>
       <input id="apps-search" placeholder="Search apps on this Mac…" autocomplete="off">
@@ -58,44 +60,11 @@
       <div class="row head-row">
         <input id="p-name" class="title-input" maxlength="60" aria-label="Profile name">
         <label class="switch"><input type="checkbox" id="p-enabled"><span>Enabled</span></label>
-        <button id="btn-dup-profile" class="ghost small">Duplicate</button>
-        <button id="btn-del-profile" class="ghost small danger">Delete</button>
+        <button id="btn-dup-profile" class="ghost small">Duplicate profile</button>
+        <button id="btn-del-profile" class="ghost small danger">Delete profile</button>
       </div>
 
-      <div class="card" id="match-card">
-        <div class="card-head"><h3>Shown for</h3><span class="muted" id="fallback-note"></span></div>
-        <div class="chips" id="app-chips"></div>
-        <div class="row add-row" id="app-add-row">
-          <input id="app-search" list="app-options" placeholder="Pick an app or type a bundle id (prefix regexes with re:)" autocomplete="off">
-          <datalist id="app-options"></datalist>
-          <button id="btn-add-app" class="small">Add app</button>
-          <button id="btn-refresh-apps" class="ghost small" title="Reload running/installed apps">↻</button>
-        </div>
-        <div id="url-block">
-          <h4>Browser tab URLs <span class="muted">(Brave, Chrome, Safari, Edge, Vivaldi; needs the URL watcher + Automation permission)</span></h4>
-          <div class="chips" id="url-chips"></div>
-          <div class="row add-row">
-            <input id="url-input" placeholder="youtube.com/watch  ·  netflix.com  ·  re:^https://example\.org/">
-            <button id="btn-add-url" class="small">Add URL</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="card" id="look-card">
-        <div class="card-head"><h3>Look</h3><span class="muted">Empty = inherit global settings</span></div>
-        <div class="row look-row">
-          <label>Icon size <input type="range" id="p-iconsize" min="8" max="24" step="1"><output id="p-iconsize-out"></output>
-            <button class="small ghost" id="p-iconsize-clear">inherit</button></label>
-          <label>Width <input type="range" id="p-widthscale" min="0.5" max="2" step="0.05"><output id="p-widthscale-out"></output>
-            <button class="small ghost" id="p-widthscale-clear">inherit</button></label>
-          <label>Icon colour <input type="color" id="p-iconcolor"><button class="small ghost" id="p-iconcolor-clear">inherit</button></label>
-          <label>Theme <select id="p-theme"></select></label>
-          <button class="small" id="btn-apply-theme">Apply theme</button>
-        </div>
-        <p class="hint" id="source-note"></p>
-      </div>
-
-      <div class="card">
+      <div class="card hero">
         <div class="card-head">
           <h3>Touch Bar</h3>
           <span class="muted" id="strip-meta"></span>
@@ -107,22 +76,63 @@
           <span class="legend"><span class="lg fixed"></span>fixed (stays put) <span class="lg scroll"></span>scrollable (swipe the middle area)</span></p>
       </div>
 
-      <div class="split">
-        <div class="card palette-card">
-          <div class="card-head"><h3>Palette</h3>
+      <div class="card palette-card">
+        <div class="card-head"><h3>Palette</h3>
             <input id="palette-search" type="search" placeholder="Search buttons & widgets (e.g. screenshot)…" autocomplete="off" aria-label="Search the palette"></div>
           <div class="row pal-app-row"><label for="palette-app">Buttons for</label>
             <select id="palette-app"></select><span class="hint" id="palette-app-hint"></span></div>
           <div class="tabs" id="palette-tabs" role="tablist"></div>
           <div class="palette" id="palette"></div>
         </div>
-        <div class="card inspector-card">
-          <div class="card-head"><h3>Button</h3><span class="muted" id="insp-title"></span></div>
-          <div id="inspector"><p class="muted">Select a button in the strip.</p></div>
-        </div>
-      </div>
     </div>
   </section>
+
+  <aside class="panel" id="side-panel" aria-label="Details">
+    <div class="tabs panel-tabs" role="tablist">
+      <button role="tab" id="ptab-item" aria-selected="true" aria-controls="pane-item">Selected item</button>
+      <button role="tab" id="ptab-profile" aria-selected="false" aria-controls="pane-profile">Profile settings</button>
+    </div>
+    <div class="pane" id="pane-item" role="tabpanel">
+      <p class="insp-title" id="insp-title"></p>
+      <div id="inspector"><p class="muted">Click anything on the Touch Bar to change it.</p></div>
+    </div>
+    <div class="pane" id="pane-profile" role="tabpanel" hidden>
+      <div class="card" id="match-card">
+        <div class="card-head"><h3>Shown for</h3><span class="muted" id="fallback-note"></span></div>
+        <div class="chips" id="app-chips"></div>
+        <div class="row add-row" id="app-add-row">
+          <input id="app-search" list="app-options" placeholder="Pick an app or type a bundle id (prefix regexes with re:)" autocomplete="off">
+          <datalist id="app-options"></datalist>
+          <button id="btn-add-app" class="small">Add app</button>
+          <button id="btn-refresh-apps" class="ghost small" title="Refresh the list of apps" aria-label="Refresh the list of apps">↻</button>
+        </div>
+        <div id="url-block">
+          <h4>Websites</h4>
+          <p class="hint">Shown while one of these pages is the front tab in Brave, Chrome, Safari, Edge or Vivaldi.</p>
+          <div class="chips" id="url-chips"></div>
+          <div class="row add-row">
+            <input id="url-input" placeholder="youtube.com/watch  ·  netflix.com  ·  re:^https://example\.org/">
+            <button id="btn-add-url" class="small">Add website</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="look-card">
+        <div class="card-head"><h3>Look</h3><span class="muted">Anything left on default follows the global settings</span></div>
+        <div class="row look-row">
+          <label>Icon size <input type="range" id="p-iconsize" min="8" max="24" step="1"><output id="p-iconsize-out"></output>
+            <button class="small ghost" id="p-iconsize-clear" title="Use the default size">Use default</button></label>
+          <label>Width <input type="range" id="p-widthscale" min="0.5" max="2" step="0.05"><output id="p-widthscale-out"></output>
+            <button class="small ghost" id="p-widthscale-clear" title="Use the default width">Use default</button></label>
+          <label>Icon colour <input type="color" id="p-iconcolor"><button class="small ghost" id="p-iconcolor-clear" title="Use the default colour">Use default</button></label>
+          <label>Theme <select id="p-theme"></select></label>
+          <button class="small" id="btn-apply-theme">Apply theme</button>
+        </div>
+        <p class="hint" id="source-note"></p>
+      </div>
+
+    </div>
+  </aside>
 </main>
 
 <dialog id="dlg-presets" class="wide">
@@ -132,6 +142,22 @@
   <div class="tabs" id="preset-tabs" role="tablist"></div>
   <p class="hint" id="preset-hint"></p>
   <div class="preset-grid" id="preset-grid"></div>
+</dialog>
+<dialog id="dlg-ai" class="wide">
+  <div class="dlg-head"><h3>✨ Build with AI</h3><span class="muted" id="ai-model-note"></span>
+    <form method="dialog"><button class="ghost">Close</button></form></div>
+  <div id="ai-key-box" class="ai-key"></div>
+  <div class="ai-ask">
+    <label for="ai-prompt">What should it build?</label>
+    <textarea id="ai-prompt" maxlength="2000" placeholder="e.g. Buttons for Notion to turn a block into a heading, to-do or code block, plus a live word count&#10;e.g. A Touch Bar for Figma: zoom, frames, components, present&#10;e.g. A button that types my email signature"></textarea>
+    <div class="row ai-row">
+      <label class="switch small-switch"><input type="checkbox" id="ai-use-profile" checked><span id="ai-target">Add to the selected profile</span></label>
+      <select id="ai-model" aria-label="Model"></select>
+      <button id="ai-go" class="primary">Generate</button>
+    </div>
+    <div class="chips ai-ideas" id="ai-ideas"></div>
+  </div>
+  <div id="ai-out" class="ai-out"></div>
 </dialog>
 <dialog id="dlg-icons" class="wide">
   <div class="dlg-head"><h3>Choose an icon</h3>

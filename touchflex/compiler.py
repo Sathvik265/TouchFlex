@@ -39,7 +39,7 @@ import os
 import re
 
 from . import keys
-from .schema import (BROWSERS, CARD_WIDGETS, TAB_WIDGETS, WIDGET_LOOK, element_align, normalize_store,
+from .schema import (BROWSERS, CARD_WIDGETS, TAB_WIDGETS, TYPING_IDLE_DEFAULT, WIDGET_LOOK, element_align, normalize_store,
                      preset_count)
 
 TOGGLE_ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "rainbow-apple.png")
@@ -418,17 +418,27 @@ SUGGEST_SLOT_W = 120
 SUGGEST_BG = "#3a3a3c"
 
 
-def _suggest_items(ctx, b, match):
+def _suggest_items(ctx, b, match, n=None, only_while_typing=False):
     """textSuggest -> N borderless script buttons, each showing one line of
-    cards/suggest.txt (written by text.Suggester); tap = replace the word."""
-    from .text import suggest_file
+    cards/suggest.txt (written by text.Suggester); tap = replace the word.
+    only_while_typing (tab widgets that swap): the slots hide (title "" ->
+    width 0) unless cards/typing.txt says you are typing, and while the
+    TouchFlex agent is not running."""
+    from .cards import alive_file, ALIVE_SECONDS
+    from .text import suggest_file, typing_file
     params = b.get("params") or {}
-    n = int(params.get("slots", 3))
-    every = float(params.get("refreshInterval", 0.5))  # MTMR re-reads the slots this often (cost ~ 1/every)
-    w = ctx.scale_width(b.get("width") or SUGGEST_SLOT_W)
+    n = int(n or params.get("slots", 3))
+    every = float(params.get("refreshInterval", 0.5)) if b.get("widget") == "textSuggest" else 0.5
+    w = ctx.scale_width((b.get("width") if b.get("widget") == "textSuggest" else None) or SUGGEST_SLOT_W)
+    gate = ""
+    if only_while_typing:
+        gate = ('set ok to false\n'
+                f'try\n  set ok to ((current date) - (modification date of (info for (POSIX file "{alive_file()}")))) < {ALIVE_SECONDS}\n'
+                f'  if ok then set ok to ((read (POSIX file "{typing_file()}") as «class utf8») starts with "1")\nend try\n'
+                'if not ok then return ""\n')
     out = []
     for i in range(1, n + 1):
-        script = ('set s to ""\n'
+        script = (gate + 'set s to ""\n'
                   f'try\n  set s to read (POSIX file "{suggest_file()}") as «class utf8»\nend try\n'
                   'set ls to paragraphs of s\n'
                   f'if (count of ls) < {i} then return " "\n'
@@ -436,20 +446,47 @@ def _suggest_items(ctx, b, match):
                   'if t is "" then return " "\n'
                   'return t')
         out.append({"type": "appleScriptTitledButton", "source": {"inline": script}, "refreshInterval": every,
-                    "width": w, "background": b.get("color") or SUGGEST_BG, "matchAppId": match,
+                    "width": w, "background": (b.get("color") if b.get("widget") == "textSuggest" else None) or SUGGEST_BG,
+                    "matchAppId": match,
                     "actions": [{"trigger": "singleTap", "action": "shellScript", "executablePath": "/bin/sh",
                                  "shellArguments": ["-c", api_command("/api/text/accept", {"slot": i - 1})]}]})
     return out
 
 
+def _swap_params(b):
+    """(slots, idle seconds) when a tab widget swaps for suggestions while typing, else None."""
+    params = b.get("params") or {}
+    if b["type"] == "widget" and b["widget"] in TAB_WIDGETS and params.get("swapWhileTyping"):
+        return int(params.get("suggestSlots", 3)), float(params.get("typingIdle", TYPING_IDLE_DEFAULT))
+    return None
+
+
 def text_widgets(store, overrides=None):
-    """{profile id: number of suggestion slots} for profiles with the widget (live preset)."""
+    """{profile id: number of suggestion slots} for profiles with the widget,
+    or a tab widget that swaps for suggestions while typing (live preset)."""
     out = {}
     for p in with_active(store)["profiles"]:
         if p["enabled"]:
             for b in p["buttons"]:
+                n = 0
                 if b["type"] == "widget" and b["widget"] == "textSuggest":
-                    out[p["id"]] = max(out.get(p["id"], 0), int((b.get("params") or {}).get("slots", 3)))
+                    n = int((b.get("params") or {}).get("slots", 3))
+                elif _swap_params(b):
+                    n = _swap_params(b)[0]
+                if n:
+                    out[p["id"]] = max(out.get(p["id"], 0), n)
+    return out
+
+
+def typing_watch(store):
+    """{profile id: idle seconds} for profiles whose tab widget swaps for suggestions."""
+    out = {}
+    for p in with_active(store)["profiles"]:
+        if p["enabled"]:
+            for b in p["buttons"]:
+                sp = _swap_params(b)
+                if sp:
+                    out[p["id"]] = sp[1]
     return out
 
 
@@ -624,6 +661,11 @@ def _tab_items(ctx, b, p, pattern, overrides):
         for it in tabs.slot_items(bid, b["widget"], b.get("params") or {}, width, b.get("color"), b["align"]):
             it["matchAppId"] = match
             out.append(it)
+    sp = _swap_params(b)
+    if sp and browsers:
+        # the suggestion slots sit right after the tabs and show only while you type
+        match = combine_match(pattern, "^(?:" + "|".join(_escape(x) for x in browsers) + ")$")
+        out += _suggest_items(ctx, b, match, n=sp[0], only_while_typing=True)
     return out
 
 

@@ -227,6 +227,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/text/status":
                 from . import text
                 return self._json(text.status())
+            if path == "/api/ai/status":
+                from . import ai
+                return self._json(ai.status())
+            if path == "/api/ai/models":
+                from . import ai
+                try:
+                    ids = ai.list_models()
+                except ai.AIError as e:
+                    return self._error(e.status, str(e))
+                return self._json({"models": ids, "model": ai.pick_model(ids)})
             if path == "/api/claude":
                 return self._json(claude_status())
             if path.startswith("/presets/"):
@@ -276,6 +286,8 @@ class Handler(BaseHTTPRequestHandler):
                 except RuntimeError as e:
                     return self._error(HTTPStatus.CONFLICT, str(e))
                 return self._json({"ok": True})
+            if path.startswith("/api/ai/"):
+                return self._ai(path, body)
             if path == "/api/text/permission":
                 from . import text
                 return self._json(text.status(prompt=True))
@@ -365,6 +377,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "validation failed", e.problems)
         except (ValueError, FileNotFoundError, OSError) as e:
             return self._error(HTTPStatus.CONFLICT, str(e))
+
+    def _ai(self, path, body):
+        from . import ai
+        try:
+            if path == "/api/ai/key":
+                ai.set_key(body.get("key"))
+                return self._json(ai.status())
+            if path == "/api/ai/model":
+                ai.set_model(body.get("model") or None)
+                return self._json(ai.status())
+            if path == "/api/ai/generate":
+                prof = None
+                pid = body.get("profile")
+                if isinstance(pid, str):
+                    prof = next((q for q in store.load()["profiles"] if q["id"] == pid), None)
+                    if prof is not None:
+                        prof = compiler.with_active({"profiles": [prof]})["profiles"][0]
+                return self._json(ai.generate(body.get("prompt"), prof, body.get("model") or None))
+        except ai.AIError as e:
+            return self._error(e.status, str(e))
+        return self._error(HTTPStatus.NOT_FOUND, "no such endpoint")
 
     def _import_preset(self, body):
         pid = body.get("id")

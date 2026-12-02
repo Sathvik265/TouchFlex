@@ -304,6 +304,7 @@ function tabSpec(b, p, spec, t) {
   });
   spec.width = spec.slots.length * (slotW + 1);
   spec.note = snap ? `live tabs from ${bid}` : "sample tabs (open the browser with TouchFlex running to see yours)";
+  if (params.swapWhileTyping) spec.note += ` · swaps for ${params.suggestSlots || 3} suggestions while you type`;
   return spec;
 }
 
@@ -347,7 +348,9 @@ function barZones(p) {
 function renderBar(container, p, opts) {
   const { selected, onSelect } = opts;
   container.replaceChildren();
-  const avail = (container.parentElement.clientWidth || 900) - 16; // room for padding + selection ring
+  const box = container.parentElement, cs = getComputedStyle(box);
+  const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const avail = ((box.clientWidth || 900) - pad) - 16; // room for the selection ring
   TB.scale = Math.max(0.5, Math.min(1.6, avail / TB.W));
   container.style.width = pt(TB.W);
   container.style.height = pt(TB.H + 8);

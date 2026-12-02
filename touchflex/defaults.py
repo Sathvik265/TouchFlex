@@ -158,7 +158,37 @@ def builtin_presets():
                         btn("", "cmd+k", "magnifyingglass", width=50),
                         dict(volume(), width=150)],
         },
+        **{f"{k}-app": _app_preset(k) for k in APP_PRESETS},
     }
+
+
+# Ready-made app profiles, picked from the app palettes (palettes.py) by label.
+APP_PRESETS = {
+    "mail": ("mail", "Mail", "Mail", "Live unread count, compose, reply / reply all / forward, send, archive, flag, delete.",
+             ["Unread count (live)", "New message", "Reply", "Reply all", "Forward", "Send", "Archive", "Flag", "Delete",
+              "Search mailbox", "Volume slider"]),
+    "settings": ("system-settings", "System Settings", "System Settings",
+                 "Back / search, and one-tap Wi-Fi, Bluetooth, Displays, Sound, Battery, Privacy panes; dark mode toggle.",
+                 ["Back", "Search settings", "Wi-Fi", "Bluetooth", "Displays", "Sound", "Battery", "Notifications",
+                  "Privacy & Security", "Dark mode", "Brightness slider"]),
+    "notion": ("notion", "Notion", "Notion", "Search, new page, AI, headings, to-do / lists, code, move blocks, sidebar.",
+               ["Back", "Forward", "Search", "New page", "Notion AI", "Heading 1", "Heading 2", "To-do", "Bulleted list",
+                "Code block", "Move block up", "Move block down", "Toggle sidebar"]),
+    "photos": ("photos", "Photos", "Photos", "Live selection count, previous / next, favourite, rotate, enhance, edit, hide, info.",
+               ["Selected photos (live)", "Previous photo", "Next photo", "Favorite", "Rotate left", "Rotate right",
+                "Enhance", "Edit", "Info", "Hide photo", "Export"]),
+    "podcasts": ("podcasts", "Podcasts", "Podcasts", "Skip back 15 s / play / skip forward 30 s, speed, go to show, volume.",
+                 ["Skip back", "Play / pause", "Skip forward", "Slower", "Faster", "Go to show", "Search", "Volume slider"]),
+}
+
+
+def _app_preset(key):
+    from . import palettes
+    pid, name, app, desc, labels = APP_PRESETS[key]
+    pal = palettes.apps()[app]
+    items = dict(pal["items"])
+    return {"id": pid, "name": name, "matchBundleIds": list(pal["bundleIds"]), "matchUrlPatterns": [],
+            "description": desc, "buttons": [esc()] + [copy.deepcopy(items[lb]) for lb in labels]}
 
 
 def builtin_profile(preset_id):

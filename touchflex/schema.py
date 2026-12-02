@@ -120,6 +120,11 @@ TAB_WIDGETS = ("tabIcons", "tabPreviews")
 CARD_WIDGETS = ("nowPlaying", "player", "claudeUsage")
 PLAYER_SOURCES = ("spotify", "music", "youtube")
 PLAYER_CONTROLS = ("playPause", "like", "next", "previous", "back10", "forward10")
+# Tab widgets can make way for text suggestions while you type (see text.py):
+# swapWhileTyping on/off, how many suggestion slots, and how many seconds
+# without typing count as "stopped" (0 = until the cursor leaves the field).
+TYPING_SWAP_PARAMS = {"swapWhileTyping": ("bool",), "suggestSlots": ("num", 1, 5), "typingIdle": ("num", 0, 60)}
+TYPING_IDLE_DEFAULT = 4
 # Per-widget parameters, mirroring MTMR 0.28 ItemType decoding.
 # kind: num(lo, hi) | bool | str(maxlen) | enum(values) | regex
 WIDGET_PARAMS = {
@@ -135,9 +140,9 @@ WIDGET_PARAMS = {
     "pomodoro": {"workTime": ("num", 60, 14400), "restTime": ("num", 60, 14400)},
     "upnext": {"from": ("num", -48, 48), "to": ("num", 0, 168), "maxToShow": ("num", 1, 10), "autoResize": ("bool",)},
     "tabIcons": {"maxTabs": ("num", 1, 16), "showTitles": ("bool",), "titleChars": ("num", 4, 40),
-                 "refreshInterval": ("num", 0.5, 10)},
+                 "refreshInterval": ("num", 0.5, 10), **TYPING_SWAP_PARAMS},
     "tabPreviews": {"maxTabs": ("num", 1, 16), "showTitles": ("bool",), "titleChars": ("num", 4, 40),
-                    "refreshInterval": ("num", 0.5, 10), "capture": ("bool",)},
+                    "refreshInterval": ("num", 0.5, 10), "capture": ("bool",), **TYPING_SWAP_PARAMS},
     "nowPlaying": {"source": ("enum", PLAYER_SOURCES), "showArtwork": ("bool",), "showTime": ("bool",),
                    "tap": ("enum", ("playPause", "open", "none"))},
     "player": {"source": ("enum", PLAYER_SOURCES), "control": ("enum", PLAYER_CONTROLS)},

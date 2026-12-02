@@ -185,11 +185,12 @@ class Engine:
         try:
             ov = dict(self.overrides)
             if cache.get("text_ov") != ov or "textw" not in cache or cache.get("text_st") is not st:
-                cache.update(textw=compiler.text_widgets(st, ov), text_ov=ov, text_st=st)
+                cache.update(textw=compiler.text_widgets(st, ov), typew=compiler.typing_watch(st), text_ov=ov, text_st=st)
             if not cache["textw"] and not SUGGESTER.slots:
                 return
             active = compiler.resolve_profile(st, bid, overrides=ov) if bid else []
-            SUGGESTER.set_visible(max([cache["textw"].get(p, 0) for p in active] or [0]))
+            idle = [cache["typew"][p] for p in active if p in cache["typew"]]
+            SUGGESTER.set_visible(max([cache["textw"].get(p, 0) for p in active] or [0]), min(idle) if idle else None)
         except Exception as e:
             log.warning("text suggestions update failed: %s", e)
 

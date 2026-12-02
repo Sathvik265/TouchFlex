@@ -83,7 +83,7 @@ scripts/run_tests.sh
 scripts/install.sh            # asks first; add --build-validator to also build MTMR's parser
 ```
 
-The install script only creates `~/Library/LaunchAgents/com.touchflex.agent.plist` and `~/.touchflex/`. **It does not touch MTMR.** Open <http://127.0.0.1:8765>, review the profiles, then press **Apply now**. The first apply copies your current `items.json` to `~/.touchflex/backup/original-items.json`, which is never overwritten.
+The install script only creates `~/Library/LaunchAgents/com.touchflex.agent.plist` and `~/.touchflex/`. **It does not touch MTMR.** Open <http://127.0.0.1:8765>, review the profiles, then press **Update Touch Bar**. The first apply copies your current `items.json` to `~/.touchflex/backup/original-items.json`, which is never overwritten.
 
 Without the agent:
 
@@ -224,7 +224,9 @@ How it works:
 ## Palette
 
 - **Categories:** Navigation, Tabs, Media, Volume, Shell, AppleScript, Players and Widgets.
-- **App palettes:** a *Buttons for* picker adds a palette per app with verified shortcuts: Brave/Chrome, Safari, Finder, VS Code, Terminal, iTerm2, Netflix, YouTube, Spotify, Apple Music, VLC and Claude. Claude's shortcuts were read from its app bundle.
+- **App palettes:** a *Buttons for* picker adds a palette per app with verified shortcuts: Brave/Chrome, Safari, Finder, VS Code, Terminal, iTerm2, Netflix, YouTube, Spotify, Apple Music, VLC, Claude, Mail, System Settings, Notion, Photos and Podcasts. Claude's shortcuts were read from its app bundle; Photos and Podcasts come from Apple's support guides, Notion from Notion's help centre, and System Settings panes are `x-apple.systempreferences:` links checked against the pane extensions on this Mac.
+- **Live app widgets:** Mail shows a live unread count (tap → inbox), and Photos a live "N selected". Both check the app is running first, so they never launch it. The first refresh asks for Automation access to Mail / Photos.
+- **One-click app presets** (*Presets → TouchFlex presets*): Mail, System Settings, Notion, Photos and Podcasts.
 - **Auto-switching:** the picker follows the profile you're editing.
 
 ## Browser tab widgets (Safari-style)
@@ -243,6 +245,33 @@ How it works without making the bar flicker (tested end-to-end: TouchFlex's tab 
 - **Favicons** come from the browser's own local icon cache (Chromium `Favicons` database), with no network requests. Safari's cache is in a protected container, so Safari tabs get a coloured letter tile.
 - **Thumbnails are at most 24 pt wide**, because of MTMR's image limit. They're a screenshot of the browser window, taken after a tab has been in front for ~1.5 s, scaled to the Touch Bar and cached per page for 2 minutes. They're opt-in (*Live thumbnails*) and need Screen Recording permission. Tabs you haven't looked at yet show their icon. There is no way to get thumbnails of background tabs: browsers don't expose them to other apps.
 - The agent (`python3 -m touchflex serve` or the LaunchAgent) must be running for icons and previews to update. Titles and tab switching work even without it.
+
+### Suggestions while typing (tab widgets)
+
+Turn on *Suggestions while typing* on a Tab icons / Tab previews widget (or add *Tab icons ⇄ suggestions while typing* from the palette). While you type in a text field, whether the address bar, a search box or a comment box, the tab slots make way for QuickType-style suggestions. They come back when the cursor leaves the field, or after *Stop after idle* seconds without typing (default 4; 0 = only when the cursor leaves).
+- **Detection:** while the browser profile is in front, the helper polls the focused element 4× a second (Accessibility). Typing has *started* when the text or cursor of the focused field changes, and *stopped* on idle or when focus moves out of a text field. Only a hash of the caret state is compared; no keystrokes are watched, so no Input Monitoring is needed. The state goes to `~/.touchflex/cards/typing.txt`.
+- **On the bar:** tab slots return an empty title while typing (MTMR collapses them), and the suggestion slots return an empty title unless typing. So nothing in `items.json` is rewritten and MTMR never reloads.
+- **Speed:** suggestions appear within ~0.5 s; tabs step aside within ~1 s (their normal refresh).
+- **Cost:** about +3–5 % MTMR CPU while Brave is in front (measured 10 % → 13–15 %).
+- Built and tested for Brave (web text areas and the address bar). Chromium only exposes web fields to Accessibility once an assistive client asks, so the very first field you focus after launching Brave may take a moment to be detected.
+
+## AI builder (Groq)
+
+*✨ Build with AI* in the header: describe buttons, a live widget or a whole Touch Bar ("a Touch Bar for Figma: zoom, frames, present") and a Groq-hosted model designs it.
+- **Key:** paste a Groq API key in the dialog (stored in `~/.touchflex/secrets.json`, mode 600), or set `GROQ_API_KEY` in the environment (`launchctl setenv GROQ_API_KEY …` for apps started from Finder) or in `~/.touchflex/.env`. The key goes only to `api.groq.com`, and the editor only ever sees its last 4 characters.
+- **Model:** picked from the models your key can use (default `openai/gpt-oss-120b`, else Llama 3.3 70B …); change it in the dialog.
+- **System prompt** (`touchflex/ai.py: system_prompt()`), generated from the live schema:
+  - the exact JSON output shape and every button type, action kind, key name, media key and widget parameter;
+  - design rules: real documented shortcuts only, SF Symbol icons, Touch Bar size, AppleScript that checks the app is running, sensible refresh intervals, no destructive / privileged code;
+  - worked examples.
+  When you're adding to a profile, its existing buttons are sent too, so it doesn't duplicate them.
+- **Nothing is trusted:**
+  - every element goes through the same validation as `profiles.json`;
+  - invalid ones are listed as "left out" with the reason;
+  - raw MTMR items, `sudo`, `rm -rf`, download-and-run and similar are blocked;
+  - anything that runs shell / AppleScript is flagged, with *Show code* and a confirmation before it's added.
+  Nothing reaches the Touch Bar until you press *Update Touch Bar*.
+- Results can be added one by one, all at once, or (when the AI proposes an app/website profile) as a new profile.
 
 ## Sizes
 
@@ -338,7 +367,7 @@ Note on your brief: it suggested ⇧⌘] for next tab in Chrome/Brave. Google's 
 ## Manual Touch Bar checklist (things only you can verify on the Mac)
 
 1. Update MTMR to 0.28 (menu-bar icon → *Check for Updates…*), then check that `python3 -m touchflex status` shows `"mtmrSupported": true`.
-2. Install, open the UI, press **Apply now**. The Touch Bar should change within ~0.5 s, without restarting MTMR. *(This confirms in-place writes trigger MTMR's reload.)*
+2. Install, open the UI, press **Update Touch Bar**. The Touch Bar should change within ~0.5 s, without restarting MTMR. *(This confirms in-place writes trigger MTMR's reload.)*
 3. Switch between Brave, Chrome, Safari, Finder, VS Code and Terminal. Each should show its own layout, with no leftover buttons or gaps from other profiles.
 4. Switch to an unlisted app (e.g. Mail). The fallback layout should appear.
 5. In Brave: tap back, forward, reload, new tab, close tab, prev/next tab, 1/2/3/last. Then tap **URL** and paste: the current URL should paste (approve the Automation prompt for MTMR the first time).
@@ -346,7 +375,7 @@ Note on your brief: it suggested ⇧⌘] for next tab in Chrome/Brave. Google's 
 7. Repeat step 6 in Safari and Chrome, and with `netflix.com/watch/…`.
 8. VLC: play a file, then check ±10 s, play/pause, fullscreen and mute (approve the Automation prompt for MTMR → VLC).
 9. Volume and brightness sliders move the system volume and brightness.
-10. Edit a button in the UI and press **Apply now**: the change should appear without restarting MTMR. Press Apply again: the result should say "Already up to date" and the bar shouldn't flicker.
+10. Edit a button in the UI and press **Update Touch Bar**: the change should appear without restarting MTMR. Press Apply again: the result should say "Already up to date" and the bar shouldn't flicker.
 11. *More → Restore original MTMR config*: your old layout should come back, and TouchFlex shows "paused" until the next Apply.
 12. With an app that has no profile in front (e.g. Mail), the bar should look exactly like your current MTMR setup.
 13. Set *Look → Icon size* to 22 on "My MTMR setup", then Apply. Its icons should grow, and Width 80% should tighten the layout. Reset both to inherit.

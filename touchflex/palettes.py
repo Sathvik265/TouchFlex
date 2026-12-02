@@ -50,6 +50,36 @@ def typed(label, text, emoji=None, width=None):
                     "longAction": {"kind": "none"}}]
 
 
+def url(label, target, icon, width=50):
+    """A button that opens a URL (also x-apple.systempreferences: panes)."""
+    return [label, {"type": "button", "label": "", "icon": {"kind": "sf", "value": icon}, "width": width,
+                    "align": "center", "bordered": True, "color": None, "action": {"kind": "openUrl", "url": target},
+                    "longAction": {"kind": "none"}}]
+
+
+def live(label, script, width=80, every=10, action=None):
+    """A live AppleScript title (re-run every `every` s by MTMR)."""
+    return [label, {"type": "scriptTitle", "lang": "appleScript", "source": script, "refreshInterval": every,
+                    "label": "", "width": width, "align": "center",
+                    "action": action or {"kind": "none"}, "longAction": {"kind": "none"}}]
+
+
+def pane(label, ext, icon, width=50):
+    return url(label, f"x-apple.systempreferences:{ext}", icon, width)
+
+
+# Live scripts check the app is running first: `tell` would launch it.
+MAIL_UNREAD = ('if application id "com.apple.mail" is not running then return ""\n'
+               'tell application id "com.apple.mail" to set n to unread count of inbox\n'
+               'if n is 0 then return "✓ Inbox"\n'
+               'return "✉ " & n & " unread"')
+PHOTOS_SELECTED = ('if application id "com.apple.Photos" is not running then return ""\n'
+                   'try\n  tell application id "com.apple.Photos" to set n to count of (get selection)\n'
+                   'on error\n  return " "\nend try\n'
+                   'if n is 0 then return " "\n'
+                   'return (n as string) & " selected"')
+
+
 def wid(label, widget, width=None, align="center", color=None, **params):
     b = {"type": "widget", "widget": widget, "label": "", "align": align, "params": params}
     if width:
@@ -93,6 +123,8 @@ def categories():
         ],
         "Text": [
             wid("Text suggestions (QuickType-style)", "textSuggest", slots=3),
+            wid("Tab icons ⇄ suggestions while typing (browsers)", "tabIcons", maxTabs=8, showTitles=False, titleChars=12,
+                swapWhileTyping=True, suggestSlots=3, typingIdle=4),
             kc("Emoji & symbols picker", "ctrl+cmd+space", "face.smiling"),
             *[typed(f"Type {e}", e, emoji=e) for e in ("😂", "👍", "❤️", "🙏", "🎉", "🔥", "✅", "😊")],
             typed("Type a snippet", "Thanks!"),
@@ -141,6 +173,8 @@ def categories():
             kc("Address bar", "cmd+l", "link"), kc("Bookmark page", "cmd+d", "bookmark"),
             wid("Tab icons (live)", "tabIcons", maxTabs=8, showTitles=False, titleChars=12),
             wid("Tab previews (live)", "tabPreviews", maxTabs=6, showTitles=True, titleChars=14, capture=False),
+            wid("Tab icons ⇄ suggestions while typing", "tabIcons", maxTabs=8, showTitles=False, titleChars=12,
+                swapWhileTyping=True, suggestSlots=3, typingIdle=4),
         ],
         "Media": [
             md("Play / pause", "play", "playpause.fill", 52), md("Previous", "previous", "backward.fill"),
@@ -189,6 +223,8 @@ BROWSER_COMMON = [
     kc("Zoom in", "cmd+=", "plus.magnifyingglass"), kc("Zoom out", "cmd+-", "minus.magnifyingglass"), txt("Actual size", "cmd+0", "100%"),
     wid("Tab icons (live)", "tabIcons", maxTabs=8, showTitles=False, titleChars=12),
     wid("Tab previews (live)", "tabPreviews", maxTabs=6, showTitles=True, titleChars=14, capture=False),
+    wid("Tab icons ⇄ suggestions while typing", "tabIcons", maxTabs=8, showTitles=False, titleChars=12,
+        swapWhileTyping=True, suggestSlots=3, typingIdle=4),
     VOLUME_SLIDER,
 ]
 
@@ -284,6 +320,71 @@ def apps():
             osa("Fullscreen", 'tell application id "org.videolan.vlc" to fullscreen', "arrow.up.left.and.arrow.down.right"),
             osa("Volume −", 'tell application id "org.videolan.vlc" to volumeDown', "speaker.wave.1.fill"),
             osa("Volume +", 'tell application id "org.videolan.vlc" to volumeUp', "speaker.wave.3.fill"), VOLUME_SLIDER]},
+        # Shortcuts: Apple Mail menus, Apple support guides for Photos (pht9b4411b24) and
+        # Podcasts (podcd31cff4), Notion help "keyboard-shortcuts"; Settings panes are
+        # x-apple.systempreferences: URLs of the System Settings extensions.
+        "Mail": {"bundleIds": ["com.apple.mail"], "items": [
+            live("Unread count (live)", MAIL_UNREAD, 110, 15, {"kind": "keyCombo", "combo": "cmd+1"}),
+            kc("New message", "cmd+n", "square.and.pencil", 50), kc("Get mail", "cmd+shift+n", "tray.and.arrow.down"),
+            kc("Reply", "cmd+r", "arrowshape.turn.up.left"), kc("Reply all", "cmd+shift+r", "arrowshape.turn.up.left.2"),
+            kc("Forward", "cmd+shift+f", "arrowshape.turn.up.right"), kc("Send", "cmd+shift+d", "paperplane.fill", 50, "#1e5bb8"),
+            kc("Archive", "ctrl+cmd+a", "archivebox"), kc("Delete", "cmd+delete", "trash"),
+            kc("Mark read / unread", "cmd+shift+u", "envelope.badge"), kc("Flag", "cmd+shift+l", "flag"),
+            kc("Junk", "cmd+shift+j", "xmark.bin"), kc("Attach file", "cmd+shift+a", "paperclip"),
+            kc("Search mailbox", "cmd+option+f", "magnifyingglass"), kc("Inbox", "cmd+1", "tray"),
+            kc("Toggle sidebar", "ctrl+cmd+s", "sidebar.left"), VOLUME_SLIDER]},
+        "System Settings": {"bundleIds": ["com.apple.systempreferences"], "items": [
+            kc("Back", "cmd+[", "chevron.left"), kc("Forward", "cmd+]", "chevron.right"), kc("Search settings", "cmd+f", "magnifyingglass"),
+            pane("Wi-Fi", "com.apple.wifi-settings-extension", "wifi"),
+            pane("Bluetooth", "com.apple.BluetoothSettings", "dot.radiowaves.left.and.right"),
+            pane("Network", "com.apple.Network-Settings.extension", "network"),
+            pane("Displays", "com.apple.Displays-Settings.extension", "display"),
+            pane("Sound", "com.apple.Sound-Settings.extension", "speaker.wave.2"),
+            pane("Battery", "com.apple.Battery-Settings.extension", "battery.75percent"),
+            pane("Appearance", "com.apple.Appearance-Settings.extension", "circle.lefthalf.filled"),
+            pane("Notifications", "com.apple.Notifications-Settings.extension", "bell.badge"),
+            pane("Focus", "com.apple.Focus-Settings.extension", "moon"),
+            pane("Keyboard", "com.apple.Keyboard-Settings.extension", "keyboard"),
+            pane("Trackpad", "com.apple.Trackpad-Settings.extension", "rectangle.and.hand.point.up.left"),
+            pane("Privacy & Security", "com.apple.settings.PrivacySecurity.extension", "hand.raised"),
+            pane("Accessibility permission list", "com.apple.preference.security?Privacy_Accessibility", "accessibility"),
+            pane("Software Update", "com.apple.Software-Update-Settings.extension", "arrow.triangle.2.circlepath"),
+            wid("Dark mode", "darkMode", 44), wid("Night Shift", "nightShift", 44), wid("Do Not Disturb", "dnd", 44),
+            BRIGHTNESS_SLIDER]},
+        "Notion": {"bundleIds": ["notion.id"], "items": [
+            kc("Back", "cmd+[", "chevron.left"), kc("Forward", "cmd+]", "chevron.right"),
+            kc("Search", "cmd+p", "magnifyingglass"), kc("New page", "cmd+n", "doc.badge.plus", 50),
+            kc("Toggle sidebar", "cmd+\\", "sidebar.left"), kc("Notion AI", "cmd+j", "sparkles"),
+            kc("Copy page link", "cmd+l", "link"), kc("Comment", "cmd+shift+m", "text.bubble"),
+            txt("Heading 1", "cmd+option+1", "H1", 40), txt("Heading 2", "cmd+option+2", "H2", 40),
+            txt("Heading 3", "cmd+option+3", "H3", 40), kc("To-do", "cmd+option+4", "checkmark.square"),
+            kc("Bulleted list", "cmd+option+5", "list.bullet"), kc("Numbered list", "cmd+option+6", "list.number"),
+            kc("Toggle list", "cmd+option+7", "list.triangle"), kc("Code block", "cmd+option+8", "chevron.left.forwardslash.chevron.right"),
+            kc("Inline code", "cmd+e", "curlybraces"), kc("Strikethrough", "cmd+shift+s", "strikethrough"),
+            kc("Bold", "cmd+b", "bold"), kc("Italic", "cmd+i", "italic"),
+            kc("Duplicate block", "cmd+d", "plus.square.on.square"), kc("Move block up", "cmd+shift+up", "arrow.up.square"),
+            kc("Move block down", "cmd+shift+down", "arrow.down.square"), kc("Dark mode", "cmd+shift+l", "circle.lefthalf.filled"),
+            kc("New window", "cmd+shift+n", "macwindow.badge.plus"), VOLUME_SLIDER]},
+        "Photos": {"bundleIds": ["com.apple.Photos"], "items": [
+            live("Selected photos (live)", PHOTOS_SELECTED, 90, 2),
+            kc("Years", "cmd+1", "calendar"), kc("Months", "cmd+2", "calendar.badge.clock"), kc("All photos", "cmd+3", "photo.on.rectangle"),
+            kc("Back (stop viewing)", "cmd+up", "chevron.left"), kc("Previous photo", "left", "arrowtriangle.left.fill"),
+            kc("Next photo", "right", "arrowtriangle.right.fill"), kc("Favorite", ".", "heart", 44, "#a8326e"),
+            kc("Edit", "return", "slider.horizontal.3"), kc("Enhance", "cmd+e", "wand.and.stars"),
+            kc("Rotate left", "cmd+r", "rotate.left"), kc("Rotate right", "cmd+option+r", "rotate.right"),
+            kc("Crop (editing)", "c", "crop"), kc("Adjust (editing)", "a", "dial.medium"), kc("Filters (editing)", "f", "camera.filters"),
+            kc("Info", "cmd+i", "info.circle"), kc("Hide photo", "cmd+l", "eye.slash"), kc("Duplicate", "cmd+d", "plus.square.on.square"),
+            kc("Delete", "delete", "trash"), kc("Export", "cmd+shift+e", "square.and.arrow.up"), kc("Import", "cmd+shift+i", "square.and.arrow.down"),
+            kc("Play video / Live Photo", "option+space", "play.circle"), kc("Search", "cmd+f", "magnifyingglass"),
+            kc("Zoom in", "cmd+=", "plus.magnifyingglass"), kc("Zoom out", "cmd+-", "minus.magnifyingglass")]},
+        "Podcasts": {"bundleIds": ["com.apple.podcasts"], "items": [
+            kc("Skip back", "cmd+shift+left", "gobackward.15", 50), kc("Play / pause", "space", "playpause.fill", 56, "#8e44ad"),
+            kc("Skip forward", "cmd+shift+right", "goforward.30", 50),
+            kc("Slower", "cmd+option+down", "tortoise"), kc("Faster", "cmd+option+up", "hare"),
+            kc("Volume down", "cmd+down", "speaker.wave.1.fill"), kc("Volume up", "cmd+up", "speaker.wave.3.fill"),
+            kc("Go to show", "cmd+l", "rectangle.stack"), kc("Search", "cmd+f", "magnifyingglass"),
+            kc("Refresh feeds", "cmd+r", "arrow.clockwise"), md("Play / pause (media key)", "play", "playpause"),
+            VOLUME_SLIDER]},
         "Claude": {"bundleIds": ["com.anthropic.claudefordesktop"], "items": [
             wid("Usage (big)", "claudeUsage", 260, style="big", show="used"),
             wid("Usage (bars)", "claudeUsage", 320, style="bars", show="used"),
