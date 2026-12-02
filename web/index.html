@@ -32,7 +32,7 @@
 </header>
 <div id="banner" class="banner" hidden></div>
 
-<main class="layout shell">
+<main class="layout shell two">
   <aside class="sidebar">
     <div class="tabs side-tabs" role="tablist">
       <button role="tab" id="tab-profiles" aria-selected="true">Profiles</button>
@@ -47,7 +47,7 @@
       <p class="hint">Drag to reorder. Order only matters for website profiles: the first match wins.</p>
     </div>
     <div id="pane-apps" hidden>
-      <input id="apps-search" placeholder="Search apps on this Mac…" autocomplete="off">
+      <input id="apps-search" class="search" type="search" placeholder="Search apps on this Mac" autocomplete="off">
       <label class="switch small-switch"><input type="checkbox" id="apps-hide-menubar" checked><span>Hide menu-bar-only apps</span></label>
       <ol id="apps-list" class="apps-list"></ol>
       <p class="hint" id="apps-count"></p>
@@ -60,6 +60,7 @@
       <div class="row head-row">
         <input id="p-name" class="title-input" maxlength="60" aria-label="Profile name">
         <label class="switch"><input type="checkbox" id="p-enabled"><span>Enabled</span></label>
+        <button id="btn-profile-settings" class="small" title="Which apps or websites show this Touch Bar, and its look">Profile settings</button>
         <button id="btn-dup-profile" class="ghost small">Duplicate profile</button>
         <button id="btn-del-profile" class="ghost small danger">Delete profile</button>
       </div>
@@ -76,27 +77,28 @@
           <span class="legend"><span class="lg fixed"></span>fixed (stays put) <span class="lg scroll"></span>scrollable (swipe the middle area)</span></p>
       </div>
 
+      <section class="item-editor" id="item-editor" aria-label="Selected item" hidden>
+        <div class="ie-head"><p class="insp-title" id="insp-title"></p>
+          <button class="small ghost" id="btn-close-item" title="Close (Esc)">Done</button></div>
+        <div id="inspector"></div>
+      </section>
+
       <div class="card palette-card">
-        <div class="card-head"><h3>Palette</h3>
-            <input id="palette-search" type="search" placeholder="Search buttons & widgets (e.g. screenshot)…" autocomplete="off" aria-label="Search the palette"></div>
-          <div class="row pal-app-row"><label for="palette-app">Buttons for</label>
-            <select id="palette-app"></select><span class="hint" id="palette-app-hint"></span></div>
-          <div class="tabs" id="palette-tabs" role="tablist"></div>
+        <div class="card-head pal-head"><h3>Palette</h3>
+          <div class="pal-tools">
+            <select id="palette-app" aria-label="Show buttons made for"></select><span id="palette-app-hint" hidden></span>
+            <input id="palette-search" class="search" type="search" placeholder="Search buttons and widgets" autocomplete="off" aria-label="Search the palette">
+          </div></div>
+          <nav class="tabs nav-tabs" id="palette-tabs" role="tablist" aria-label="Palette categories"></nav>
           <div class="palette" id="palette"></div>
         </div>
     </div>
   </section>
 
-  <aside class="panel" id="side-panel" aria-label="Details">
-    <div class="tabs panel-tabs" role="tablist">
-      <button role="tab" id="ptab-item" aria-selected="true" aria-controls="pane-item">Selected item</button>
-      <button role="tab" id="ptab-profile" aria-selected="false" aria-controls="pane-profile">Profile settings</button>
-    </div>
-    <div class="pane" id="pane-item" role="tabpanel">
-      <p class="insp-title" id="insp-title"></p>
-      <div id="inspector"><p class="muted">Click anything on the Touch Bar to change it.</p></div>
-    </div>
-    <div class="pane" id="pane-profile" role="tabpanel" hidden>
+</main>
+
+<dialog id="dlg-profile" class="settings-dlg">
+  <div class="dlg-head"><h3>Profile settings</h3><form method="dialog"><button class="ghost">Done</button></form></div>
       <div class="card" id="match-card">
         <div class="card-head"><h3>Shown for</h3><span class="muted" id="fallback-note"></span></div>
         <div class="chips" id="app-chips"></div>
@@ -131,15 +133,12 @@
         <p class="hint" id="source-note"></p>
       </div>
 
-    </div>
-  </aside>
-</main>
-
+</dialog>
 <dialog id="dlg-presets" class="wide">
   <div class="dlg-head"><h3>Preset library</h3>
-    <input id="preset-search" placeholder="Search buttons, widgets, presets…" autocomplete="off">
+    <input id="preset-search" class="search" type="search" placeholder="Search buttons, widgets and presets" autocomplete="off" aria-label="Search the preset library">
     <form method="dialog"><button class="ghost">Close</button></form></div>
-  <div class="tabs" id="preset-tabs" role="tablist"></div>
+  <nav class="tabs nav-tabs" id="preset-tabs" role="tablist"></nav>
   <p class="hint" id="preset-hint"></p>
   <div class="preset-grid" id="preset-grid"></div>
 </dialog>
@@ -161,25 +160,25 @@
 </dialog>
 <dialog id="dlg-icons" class="wide">
   <div class="dlg-head"><h3>Choose an icon</h3>
-    <input id="icon-search" placeholder="Search icons…" autocomplete="off">
+    <input id="icon-search" class="search" type="search" placeholder="Search icons" autocomplete="off" aria-label="Search icons">
     <form method="dialog"><button class="ghost">Close</button></form></div>
-  <div class="tabs" id="icon-tabs"></div>
+  <nav class="tabs nav-tabs" id="icon-tabs"></nav>
   <div class="icon-grid" id="icon-grid"></div>
 </dialog>
-<dialog id="dlg-settings"><form method="dialog" id="settings-form">
-  <h3>Global sizes &amp; colours</h3>
+<dialog id="dlg-settings" class="settings-dlg"><form method="dialog" id="settings-form">
+  <div class="dlg-head"><h3>Default sizes and colours</h3><button value="cancel" class="ghost">Done</button></div>
   <p class="hint">Defaults for every profile; profiles and single buttons can override them. MTMR itself has no icon-size setting
     (it draws images at their own size, SF Symbols at 15 pt), so TouchFlex re-renders icons at the size you pick.</p>
   <div class="form">
-    <label for="g-iconsize">Icon size (pt)</label><div class="row"><input type="range" id="g-iconsize" min="8" max="24" step="1"><output id="g-iconsize-out"></output><button type="button" class="small ghost" id="g-iconsize-clear">MTMR default</button></div>
-    <label for="g-widthscale">Width scale</label><div class="row"><input type="range" id="g-widthscale" min="0.5" max="2" step="0.05"><output id="g-widthscale-out"></output><button type="button" class="small ghost" id="g-widthscale-clear">100%</button></div>
-    <label for="g-iconcolor">SF icon colour</label><div class="row"><input type="color" id="g-iconcolor"><button type="button" class="small ghost" id="g-iconcolor-clear">white (template)</button></div>
+    <label for="g-iconsize">Icon size (pt)</label><div class="row"><input type="range" id="g-iconsize" min="8" max="24" step="1"><output id="g-iconsize-out"></output><button type="button" class="small ghost" id="g-iconsize-clear">Use default</button></div>
+    <label for="g-widthscale">Width scale</label><div class="row"><input type="range" id="g-widthscale" min="0.5" max="2" step="0.05"><output id="g-widthscale-out"></output><button type="button" class="small ghost" id="g-widthscale-clear">Use default</button></div>
+    <label for="g-iconcolor">SF icon colour</label><div class="row"><input type="color" id="g-iconcolor"><button type="button" class="small ghost" id="g-iconcolor-clear">Use default</button></div>
   </div>
-  <div class="row end"><button value="cancel" class="ghost">Close</button></div>
 </form></dialog>
-<dialog id="dlg-json"><form method="dialog"><h3>Compiled items.json</h3><pre id="json-out"></pre><button>Close</button></form></dialog>
+<dialog id="dlg-json" class="wide"><form method="dialog"><div class="dlg-head"><h3>Generated MTMR file</h3><button class="ghost">Close</button></div>
+  <p class="hint">What TouchFlex writes to MTMR's items.json from your profiles.</p><pre id="json-out"></pre></form></dialog>
 <dialog id="dlg-confirm"><form method="dialog"><h3 id="confirm-title"></h3><p id="confirm-text"></p>
-  <div class="row end"><button value="cancel" class="ghost">Cancel</button><button value="ok" id="confirm-ok" class="danger">Confirm</button></div></form></dialog>
+  <div class="row end dlg-foot"><button value="cancel" class="ghost">Cancel</button><button value="ok" id="confirm-ok" class="primary danger-solid">Confirm</button></div></form></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

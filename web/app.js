@@ -101,22 +101,14 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 const clone = (o) => JSON.parse(JSON.stringify(o));
-// One-shot animation states (style.css): booting = the glass powers on,
-// applied = light passes over it after an update, just-selected = a selection.
+// One-shot animation state (style.css): just-selected = something was just selected.
 function flash(cls, ms) {
   const b = document.body; b.classList.remove(cls); void b.offsetWidth; b.classList.add(cls);
   clearTimeout(flash[cls]); flash[cls] = setTimeout(() => b.classList.remove(cls), ms);
 }
-// Right-hand panel: "Selected item" (the inspector) or "Profile settings"
-// (which apps/websites + look). It follows what you just did.
-function showPanel(which) {
-  const item = which !== "profile";
-  $("pane-item").hidden = !item; $("pane-profile").hidden = item;
-  $("ptab-item").setAttribute("aria-selected", String(item)); $("ptab-profile").setAttribute("aria-selected", String(!item));
-}
-function panelForProfile(p) {
-  showPanel(p && !p.fallback && !p.matchBundleIds.length && !p.matchUrlPatterns.length ? "profile" : "item");
-}
+// "Profile settings" (which apps / websites, and the look) live in a dialog.
+function openProfileSettings() { const d = $("dlg-profile"); if (!d.open) d.showModal(); }
+const unbound = (p) => p && !p.fallback && !p.matchBundleIds.length && !p.matchUrlPatterns.length;
 function toast(msg, err = false) {
   const t = $("toast"); t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = "toast"), err ? 6000 : 2500);
@@ -249,15 +241,13 @@ function renderList() {
   S.store.profiles.forEach((p, idx) => {
     const live = front && isLive(p, front);
     const icon = p.matchBundleIds.find((b) => !b.startsWith("re:") && appName(b));
-    const li = el("li", { class: `${p.id === S.sel ? "active" : ""} ${p.enabled ? "" : "off"}`,
-      onclick: () => { if (!TB.justDragged) { S.sel = p.id; S.btn = null; panelForProfile(p); flash("just-selected", 600); render(); } } },
-      el("div", { class: "pname" },
-        icon ? el("img", { class: "app-ico", alt: "", draggable: "false", loading: "lazy", src: `/api/appicon?bundle=${encodeURIComponent(icon)}` }) : null,
-        el("span", { text: p.name }),
-        p.fallback ? el("span", { class: "badge", text: "fallback" }) : null,
-        p.matchUrlPatterns.length ? el("span", { class: "badge url", text: "URL" }) : null,
-        live ? el("span", { class: "badge live", text: "active" }) : null),
-      el("div", { class: "psub", text: profileSubtitle(p) }));
+    // one line per profile: icon and name; what it is shown for is in the tooltip
+    const glyph = icon ? el("img", { class: "app-ico", alt: "", draggable: "false", src: `/api/appicon?bundle=${encodeURIComponent(icon)}` })
+      : el("span", { class: "app-ico glyph", "aria-hidden": "true", text: p.fallback ? "∗" : p.matchUrlPatterns.length ? "◍" : "○" });
+    const li = el("li", { class: `${p.id === S.sel ? "active" : ""} ${p.enabled ? "" : "off"}`, title: profileSubtitle(p).replace(/🌐 /g, ""),
+      onclick: () => { if (!TB.justDragged) { S.sel = p.id; S.btn = null; flash("just-selected", 600); render(); } } },
+      el("div", { class: "pname" }, glyph, el("span", { class: "pn", text: p.name }),
+        live ? el("span", { class: "live-dot", title: "On the Touch Bar now" }) : null));
     li.addEventListener("pointerdown", (e) => listDrag(e, ol, idx, (to) => {
       const [m] = S.store.profiles.splice(idx, 1); S.store.profiles.splice(to, 0, m); changed();
     }));
@@ -345,6 +335,9 @@ function renderEditor() {
   if (!p) return;
   const name = $("p-name"); if (document.activeElement !== name) name.value = p.name;
   $("p-enabled").checked = p.enabled;
+  const ps = $("btn-profile-settings");
+  ps.textContent = unbound(p) ? "Choose where it shows" : "Profile settings";
+  ps.classList.toggle("needs", unbound(p));
   $("fallback-note").textContent = p.fallback ? "Fallback: shown whenever no other enabled profile matches the frontmost app." : "";
   $("app-add-row").hidden = p.fallback; $("url-block").hidden = p.fallback;
   const chips = $("app-chips"); chips.replaceChildren();
@@ -732,15 +725,12 @@ function renderStrip(p) {
   const strip = $("strip");
   renderBar(strip, p, {
     selected: S.btn,
-    onSelect: (i) => { S.btn = i; showPanel("item"); flash("just-selected", 600); render();
-      // one-column layout: the panel is below the palette, so bring it into view
-      if (innerWidth < 1100) $("side-panel").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); },
+    onSelect: (i) => { S.btn = i; flash("just-selected", 600); render(); },
     onMeasure: (w, scrolls) => {
       const over = S.layout?.[p.id]?.overflow ? " · fixed items don't fit, so the middle ones scroll" : "";
       $("strip-meta").textContent = `${p.buttons.length} items · ${w} / ${TB.W} pt` + (scrolls ? " · middle area scrolls on the Touch Bar" : "") + over;
     },
   });
-  strip.querySelectorAll(".tbi").forEach((node, k) => node.style.setProperty("--i", k)); // stagger order for the light-up
   strip.querySelectorAll(":scope > .tbz > .tbi").forEach((node) => {
     const i = Number(node.dataset.index); const b = p.buttons[i];
     const cur = () => { const pp = profile(); return [pp, pp.buttons[i]]; }; // never act on stale objects
@@ -779,7 +769,7 @@ function syncWidthControls(w) {
 function addButton(p, b, index = p.buttons.length) {
   b = clone(b); b.id = uid("b", new Set(p.buttons.map((x) => x.id)));
   b.label ??= ""; b.align ??= "center"; b.scroll ??= defaultScroll(b);
-  p.buttons.splice(index, 0, b); S.btn = index; showPanel("item"); changed();
+  p.buttons.splice(index, 0, b); S.btn = index; changed();
 }
 function describe(b) {
   if (b.type === "mtmr") return `${b.label || b.item.type} — MTMR ${b.item.type}`;
@@ -842,16 +832,16 @@ function renderPalette() {
     items = all;
   } else items = S.palTab === "__app" ? S.palette.apps[S.palApp].items : cats[S.palTab];
   const pal = $("palette"); pal.replaceChildren();
-  const saved = TB.scale; TB.scale = 0.8;
+  const saved = TB.scale; TB.scale = 1;
   for (const [label, item, cat] of items) {
     const spec = itemSpec({ ...clone(item), label: item.label ?? "" }, p);
     const face = itemNode(spec, false); face.querySelector(".rs")?.remove(); face.removeAttribute("tabindex");
     const detail = palDetail(item);
-    const node = el("div", { class: "pal", tabindex: "0", role: "button", title: "Drag onto the Touch Bar, or click to add at the end",
+    const node = el("div", { class: "pal tile", tabindex: "0", role: "button",
+      title: `${label}${detail ? ` (${detail})` : ""}${cat ? ` · ${cat}` : ""}\nDrag onto the Touch Bar, or click to add it at the end`,
       onclick: () => { if (!TB.justDragged && profile()) addButton(profile(), item); },
       onkeydown: (e) => { if (e.key === "Enter") profile() && addButton(profile(), item); } },
-      el("span", { class: "pal-face" }, face), el("span", { class: "pal-label" }, label, el("small", { text: detail }),
-        cat ? el("small", { class: "pal-cat", text: cat }) : null));
+      el("span", { class: "pal-face" }, face), el("span", { class: "pal-name", text: label }));
     node.addEventListener("pointerdown", (e) => {
       if (!profile()) return;
       Drag.start(e, { source: "palette", strip: $("strip"), onDrop: (target) => {
@@ -1199,7 +1189,8 @@ function renderInspector(p) {
   const box = $("inspector"); box.replaceChildren();
   const b = p.buttons[S.btn];
   $("insp-title").textContent = b ? describe(b) : "";
-  if (!b) { box.append(el("p", { class: "muted", text: "Click anything on the Touch Bar to change it, or drag something in from the palette." })); return; }
+  $("item-editor").hidden = !b;
+  if (!b) return;
   const upd = (patch) => { Object.assign(b, patch); changed(); };
   const f = el("div", { class: "form" });
   f.append(...field("Type", el("span", { text: b.type === "widget" ? `widget · ${b.widget}` : b.type === "mtmr" ? `MTMR item · ${b.item.type}` : b.type })));
@@ -1267,6 +1258,7 @@ function render() { if (!S.store) return; renderHeader(); renderList(); renderEd
 function confirmDialog(title, text, okLabel = "Confirm") {
   return new Promise((resolve) => {
     $("confirm-title").textContent = title; $("confirm-text").textContent = text; $("confirm-ok").textContent = okLabel;
+    $("confirm-ok").classList.toggle("danger-solid", /^(Delete|Reset|Restore|Remove)/.test(okLabel));
     const d = $("dlg-confirm"); d.returnValue = "";
     d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true });
     d.showModal();
@@ -1299,7 +1291,7 @@ function wire() {
     const p = { id, name: "New profile", enabled: true, fallback: false, matchBundleIds: [], matchUrlPatterns: [],
       buttons: [{ id: "b1", type: "widget", widget: "escape", label: "", align: "left", width: 64 }] };
     S.store.profiles.splice(fbIndex < 0 ? S.store.profiles.length : fbIndex, 0, p);
-    S.sel = id; S.btn = null; showPanel("profile"); changed(); $("p-name").focus(); $("p-name").select();
+    S.sel = id; S.btn = null; changed(); openProfileSettings();
   };
   $("btn-dup-profile").onclick = () => {
     const p = realProfile(); const c = clone(p); const ids = new Set(S.store.profiles.map((q) => q.id));
@@ -1316,7 +1308,6 @@ function wire() {
     clearTimeout(S.saveTimer); await save();
     if (S.problems.length) { toast("Fix the validation errors first", true); return; }
     try { const r = await api("/api/apply", { method: "POST", body: {} });
-      if (r.result.changed) flash("applied", 1500);
       toast(r.result.changed ? "Touch Bar updated" : "The Touch Bar is already up to date"); }
     catch (e) { toast(e.message, true); }
     refresh();
@@ -1347,8 +1338,11 @@ function wire() {
   };
   window.addEventListener("resize", () => { const p = profile(); if (p) renderStrip(p); });
   $("btn-presets").onclick = openPresets;
-  $("ptab-item").onclick = () => showPanel("item");
-  $("ptab-profile").onclick = () => showPanel("profile");
+  $("btn-profile-settings").onclick = openProfileSettings;
+  $("btn-close-item").onclick = () => { S.btn = null; render(); };
+  document.addEventListener("keydown", (e) => {   // Esc closes the item editor (dialogs handle their own Esc)
+    if (e.key === "Escape" && S.btn != null && !document.querySelector("dialog[open]")) { S.btn = null; render(); }
+  });
   $("btn-ai").onclick = openAI;
   $("ai-go").onclick = runAI;
   $("ai-prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) runAI(); });
@@ -1388,9 +1382,6 @@ async function main() {
     } catch { /* icon library not built */ }
     renderPalette();
     await refresh();
-    document.querySelectorAll("#profile-list > li").forEach((li, k) => li.style.setProperty("--i", Math.min(k, 14)));
-    panelForProfile(realProfile());
-    flash("booting", 2000);
     // polling pauses while the editor is hidden/minimised (no work for nobody)
     loadApps(); pollSystem(); setInterval(() => { if (!document.hidden) pollSystem(); }, 3000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollSystem(); S.pollSig = null; } });
