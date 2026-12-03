@@ -50,7 +50,7 @@ URL watcher (only for browsers, only if a profile has URL patterns):
 tools/build_app.sh --install   # builds dist/TouchFlex.app, copies it to /Applications
 ```
 
-TouchFlex.app lives in the menu bar (icon: three segments). While the editor window is open it also has a Dock icon and shows in ⌘Tab;
+TouchFlex.app lives in the menu bar (icon: a cut-corner frame with two bars). While the editor window is open it also has a Dock icon and shows in ⌘Tab;
 closing the editor removes both and frees the editor's web view. It bundles the engine and
 uses your `python3` (path recorded at build time), so no LaunchAgent is installed.
 

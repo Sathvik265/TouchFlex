@@ -55,11 +55,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         }
     }
 
+    /// The editor's brand mark (a chamfered frame with two bars, 26-unit drawing)
+    /// as an 18 pt template image, so the menu bar tints it for light and dark.
+    static func menuBarMark() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            let u: CGFloat = 18 / 26
+            let pt = { (x: CGFloat, y: CGFloat) in NSPoint(x: x * u, y: y * u) }
+            let frame = NSBezierPath()
+            frame.move(to: pt(5, 2))
+            for (x, y) in [(21, 2), (24, 5), (24, 21), (21, 24), (5, 24), (2, 21), (2, 5)] as [(CGFloat, CGFloat)] { frame.line(to: pt(x, y)) }
+            frame.close()
+            frame.lineWidth = 2.2 * u
+            frame.lineJoinStyle = .miter
+            NSColor.black.set()
+            frame.stroke()
+            NSBezierPath(rect: NSRect(x: 8 * u, y: 10 * u, width: 3.2 * u, height: 5.5 * u)).fill()
+            NSBezierPath(rect: NSRect(x: 14.8 * u, y: 10 * u, width: 3.2 * u, height: 5.5 * u)).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "TouchFlex"
+        return image
+    }
+
     private func buildMenu() {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = status.button {
-            button.image = NSImage(systemSymbolName: "rectangle.split.3x1.fill", accessibilityDescription: "TouchFlex")
-            button.image?.isTemplate = true
+            button.image = Self.menuBarMark()
         }
         let menu = NSMenu()
         stateLine.isEnabled = false

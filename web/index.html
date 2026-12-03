@@ -5,35 +5,69 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TouchFlex</title>
 <link rel="stylesheet" href="style.css">
+<script src="stencil.js"></script>
 <script src="touchbar.js" defer></script>
 <script src="app.js" defer></script>
+<script src="ui.js" defer></script>
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="logo" aria-hidden="true"></span><h1>TouchFlex</h1></div>
-  <div class="pills" id="pills"></div>
-  <div class="actions">
-    <button id="btn-ai" class="ghost" title="Describe buttons or a whole Touch Bar and let AI build it">✨ Build with AI</button>
-    <button id="btn-presets" class="ghost" title="Ready-made Touch Bars and single buttons">Browse presets</button>
-    <input type="file" id="import-file" accept="application/json,.json" hidden>
-    <button id="btn-more" class="ghost" aria-haspopup="true" aria-expanded="false" title="Settings and recovery">More</button>
-    <div class="menu" id="menu-more" hidden>
-      <button id="btn-export" title="Download all your profiles as one file">Back up my profiles</button>
-      <label class="button" for="import-file" title="Load profiles from a backup file">Load a backup…</label>
-      <hr>
-      <button id="btn-settings">Default sizes and colours…</button>
-      <button id="btn-reimport-mine">Re-import my MTMR setup</button>
-      <button id="btn-view-json">Show the generated MTMR file</button>
-      <button id="btn-reset">Start over with the default profiles…</button>
-      <button id="btn-restore" class="danger">Put back my original MTMR setup…</button>
+<div class="sl-root" id="top">
+<div class="sl-frame">
+
+<!-- ================= nav ================= -->
+<header class="sl-row sl-nav top">
+  <div class="sl-c">
+    <a class="sl-brand" href="#top" data-go="#top" aria-label="TouchFlex — top">
+      <svg class="sl-brand-mark" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+        <path d="M5 2h16l3 3v16l-3 3H5l-3-3V5z" stroke="currentColor" stroke-width="1.6"/>
+        <rect x="8" y="10" width="3.2" height="5.5" fill="currentColor"/>
+        <rect x="14.8" y="10" width="3.2" height="5.5" class="acc-fill"/>
+      </svg>
+      <span><span class="sl-brand-name">Touch</span><span class="stencil sl-brand-word" data-stencil="Flex" data-sw="1.1" data-gap="0.4"></span></span>
+    </a>
+  </div>
+  <nav class="sl-c sl-s2 sl-links-c actions" aria-label="Tools">
+    <div class="sl-links">
+      <button id="btn-ai" class="sl-link" title="Describe buttons or a whole Touch Bar and let AI build it">Build with AI</button>
+      <button id="btn-presets" class="sl-link" title="Ready-made Touch Bars and single buttons">Presets</button>
+      <span class="menu-wrap">
+        <input type="file" id="import-file" accept="application/json,.json" hidden>
+        <button id="btn-more" class="sl-link" aria-haspopup="true" aria-expanded="false" title="Settings and recovery">More <span class="caret" aria-hidden="true">+</span></button>
+        <div class="menu" id="menu-more" hidden>
+          <button id="btn-export" title="Download all your profiles as one file">Back up my profiles</button>
+          <label class="button" for="import-file" title="Load profiles from a backup file">Load a backup…</label>
+          <hr>
+          <button id="btn-settings">Default sizes and colours…</button>
+          <button id="btn-reimport-mine">Re-import my MTMR setup</button>
+          <button id="btn-view-json">Show the generated MTMR file</button>
+          <button id="btn-reset">Start over with the default profiles…</button>
+          <button id="btn-restore" class="danger">Put back my original MTMR setup…</button>
+        </div>
+      </span>
     </div>
-    <button id="btn-apply" class="primary" title="Send your changes to the Touch Bar">Update Touch Bar</button>
+  </nav>
+  <div class="sl-c sl-act">
+    <button type="button" class="sl-icon" id="btn-theme" aria-label="Switch theme">
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M7 1a6 6 0 0 1 0 12z" fill="currentColor"/></svg>
+    </button>
+    <button id="btn-apply" class="sl-btn primary" title="Send your changes to the Touch Bar">Update Touch Bar <span class="sl-arr">→</span></button>
   </div>
 </header>
-<div id="banner" class="banner" hidden></div>
 
-<main class="layout shell two">
-  <aside class="sidebar">
+<!-- ================= status ================= -->
+<section class="sl-row sl-status" aria-label="Status">
+  <div class="sl-c sl-status-l"><span class="sl-label"><span class="sl-sq acc"></span>Status</span></div>
+  <div class="sl-c sl-s3 sl-pills pills" id="pills"></div>
+</section>
+<div class="sl-row sl-banner-row"><div id="banner" class="sl-c sl-s4 banner" hidden></div></div>
+
+<!-- ================= workspace ================= -->
+<main class="sl-row sl-ws layout shell two">
+  <aside class="sl-c sidebar">
+    <div class="sl-side-head">
+      <span class="stencil sl-side-title" data-stencil="Profiles"></span>
+      <span class="sl-count"><span class="sl-label">Total</span><strong id="profile-count">00</strong></span>
+    </div>
     <div class="tabs side-tabs" role="tablist">
       <button role="tab" id="tab-profiles" aria-selected="true">Profiles</button>
       <button role="tab" id="tab-apps" aria-selected="false">All apps</button>
@@ -41,7 +75,7 @@
     <div id="pane-profiles">
       <div class="side-head">
         <h2>Profiles</h2>
-        <button id="btn-add-profile" class="small">New profile</button>
+        <button id="btn-add-profile" class="small sl-ghost">New profile <span class="sl-arr">+</span></button>
       </div>
       <ol id="profile-list" class="profile-list"></ol>
       <p class="hint">Drag to reorder. Order only matters for website profiles: the first match wins.</p>
@@ -54,49 +88,124 @@
     </div>
   </aside>
 
-  <section class="editor" id="editor">
-    <div class="empty" id="empty">Select a profile.</div>
+  <section class="sl-c sl-s3 editor" id="editor">
+    <div class="empty" id="empty"><span class="stencil" data-stencil="Select a profile"></span></div>
     <div id="profile-editor" hidden>
-      <div class="row head-row">
-        <input id="p-name" class="title-input" maxlength="60" aria-label="Profile name">
-        <label class="switch"><input type="checkbox" id="p-enabled"><span>Enabled</span></label>
-        <button id="btn-profile-settings" class="small" title="Which apps or websites show this Touch Bar, and its look">Profile settings</button>
-        <button id="btn-dup-profile" class="ghost small">Duplicate profile</button>
-        <button id="btn-del-profile" class="ghost small danger">Delete profile</button>
-      </div>
 
-      <div class="card hero">
-        <div class="card-head">
-          <h3>Touch Bar</h3>
-          <span class="muted" id="strip-meta"></span>
+      <!-- hero: the profile's name in stencil -->
+      <div class="sl-sub sl-sub3">
+        <div class="sl-c sl-s2 sl-fill sl-hero-type">
+          <span class="sl-label sl-rise"><span class="sl-sq acc"></span><span id="hero-eyebrow">Profile</span></span>
+          <h1 class="sl-sr" id="hero-name-sr"></h1>
+          <span class="stencil sl-hero-name sl-rise" id="hero-name"></span>
+          <div class="row head-row">
+            <input id="p-name" class="title-input" maxlength="60" aria-label="Profile name" title="Rename this profile">
+            <label class="switch"><input type="checkbox" id="p-enabled"><span>Enabled</span></label>
+          </div>
         </div>
-        <div class="preset-bar row" id="preset-bar" aria-label="Touch Bar presets"></div>
-        <p class="hint" id="tbpreset-hint"></p>
-        <div class="strip-wrap"><div class="strip" id="strip" aria-label="Touch Bar preview"></div></div>
-        <p class="hint">Drag buttons to reorder, drag from the palette to add, click to edit. Preview widths are approximate.
-          <span class="legend"><span class="lg fixed"></span>fixed (stays put) <span class="lg scroll"></span>scrollable (swipe the middle area)</span></p>
+        <div class="sl-c sl-hero-side">
+          <div class="sl-hero-acts">
+            <button id="btn-profile-settings" class="sl-btn small" title="Which apps or websites show this Touch Bar, and its look">Profile settings</button>
+            <button id="btn-dup-profile" class="sl-ghost small">Duplicate <span class="sl-arr">→</span></button>
+            <button id="btn-del-profile" class="sl-ghost small danger">Delete</button>
+          </div>
+          <div class="sl-stat"><span class="sl-label">On the bar</span><span class="sl-stat-v" id="stat-items">0<i></i></span></div>
+        </div>
       </div>
 
-      <section class="item-editor" id="item-editor" aria-label="Selected item" hidden>
-        <div class="ie-head"><p class="insp-title" id="insp-title"></p>
-          <button class="small ghost" id="btn-close-item" title="Close (Esc)">Done</button></div>
-        <div id="inspector"></div>
+      <div class="sl-sub sl-spacer sl-sub3" aria-hidden="true"><div class="sl-c"></div><div class="sl-c"></div><div class="sl-c"></div></div>
+
+      <!-- Touch Bar -->
+      <div class="card hero">
+        <div class="sl-sub sl-sub3">
+          <div class="sl-c sl-fill sl-head"><h3 class="sl-sr">Touch Bar</h3><span class="stencil" data-stencil="Touch Bar"></span></div>
+          <div class="sl-c sl-s2 sl-intro card-head">
+            <h4><span class="sl-sq"></span>What MTMR will draw</h4>
+            <p class="muted" id="strip-meta"></p>
+          </div>
+        </div>
+        <div class="sl-sub"><div class="sl-c sl-glass-cell">
+          <div class="preset-bar row" id="preset-bar" aria-label="Touch Bar presets"></div>
+          <p class="hint" id="tbpreset-hint"></p>
+          <div class="sl-brk-wrap"><span class="sl-brk" aria-hidden="true"></span>
+            <div class="strip-wrap"><div class="strip" id="strip" aria-label="Touch Bar preview"></div></div>
+          </div>
+          <p class="hint">Drag buttons to reorder, drag from the palette to add, click to edit. Preview widths are approximate.
+            <span class="legend"><span class="lg fixed"></span>fixed (stays put) <span class="lg scroll"></span>scrollable (swipe the middle area)</span></p>
+        </div></div>
+      </div>
+
+      <section class="item-editor sl-sub" id="item-editor" aria-label="Selected item" hidden>
+        <div class="sl-c sl-ie">
+          <div class="ie-head"><p class="insp-title" id="insp-title"></p>
+            <button class="sl-ghost small" id="btn-close-item" title="Close (Esc)">Done <span class="sl-arr">×</span></button></div>
+          <div id="inspector"></div>
+        </div>
       </section>
 
+      <div class="sl-sub sl-spacer sl-sub3" aria-hidden="true"><div class="sl-c"></div><div class="sl-c"></div><div class="sl-c"></div></div>
+
+      <!-- palette -->
       <div class="card palette-card">
-        <div class="card-head pal-head"><h3>Palette</h3>
-          <div class="pal-tools">
-            <select id="palette-app" aria-label="Show buttons made for"></select><span id="palette-app-hint" hidden></span>
-            <input id="palette-search" class="search" type="search" placeholder="Search buttons and widgets" autocomplete="off" aria-label="Search the palette">
-          </div></div>
+        <div class="sl-sub sl-sub3">
+          <div class="sl-c sl-fill sl-head"><h3 class="sl-sr">Palette</h3><span class="stencil" data-stencil="Palette"></span></div>
+          <div class="sl-c sl-s2 sl-intro card-head pal-head">
+            <h4><span class="sl-sq"></span>Drag a key onto the bar</h4>
+            <div class="pal-tools">
+              <select id="palette-app" aria-label="Show buttons made for"></select><span id="palette-app-hint" hidden></span>
+              <input id="palette-search" class="search" type="search" placeholder="Search buttons and widgets" autocomplete="off" aria-label="Search the palette">
+            </div>
+          </div>
+        </div>
+        <div class="sl-sub"><div class="sl-c sl-pal-cell">
           <nav class="tabs nav-tabs" id="palette-tabs" role="tablist" aria-label="Palette categories"></nav>
           <div class="palette" id="palette"></div>
-        </div>
+        </div></div>
+      </div>
     </div>
   </section>
-
 </main>
 
+<div class="sl-row sl-spacer" aria-hidden="true"><div class="sl-c"></div><div class="sl-c"></div><div class="sl-c"></div><div class="sl-c"></div></div>
+
+<!-- ================= footer ================= -->
+<footer>
+  <div class="sl-row">
+    <nav class="sl-c sl-col" aria-label="Profiles">
+      <span class="sl-label">Profiles</span>
+      <ul><li><a href="#" data-proxy="btn-add-profile">New profile</a></li><li><a href="#" data-proxy="btn-export">Back up my profiles</a></li><li><a href="#" data-proxy-label="import-file">Load a backup</a></li></ul>
+    </nav>
+    <nav class="sl-c sl-col" aria-label="Touch Bar">
+      <span class="sl-label">Touch Bar</span>
+      <ul><li><a href="#" data-proxy="btn-apply">Update Touch Bar</a></li><li><a href="#" data-proxy="btn-settings">Default sizes and colours</a></li><li><a href="#" data-proxy="btn-view-json">Generated MTMR file</a></li></ul>
+    </nav>
+    <nav class="sl-c sl-col" aria-label="Recovery">
+      <span class="sl-label">Recovery</span>
+      <ul><li><a href="#" data-proxy="btn-reimport-mine">Re-import my MTMR setup</a></li><li><a href="#" data-proxy="btn-reset">Start over with defaults</a></li><li><a href="#" data-proxy="btn-restore">Put back original MTMR</a></li></ul>
+    </nav>
+    <nav class="sl-c sl-col sl-soc" aria-label="Elsewhere">
+      <ul>
+        <li><a href="https://github.com/Toxblh/MTMR" target="_blank" rel="noopener">MTMR <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1.5 6.5 6.5 1.5M2.5 1.5h4v4" stroke="currentColor" stroke-width="1.3"/></svg></a></li>
+        <li><a href="https://github.com/Toxblh/MTMR-presets" target="_blank" rel="noopener">MTMR presets <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1.5 6.5 6.5 1.5M2.5 1.5h4v4" stroke="currentColor" stroke-width="1.3"/></svg></a></li>
+        <li><a href="https://developer.apple.com/sf-symbols/" target="_blank" rel="noopener">SF Symbols <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M1.5 6.5 6.5 1.5M2.5 1.5h4v4" stroke="currentColor" stroke-width="1.3"/></svg></a></li>
+      </ul>
+    </nav>
+  </div>
+  <div class="sl-row sl-legal">
+    <div class="sl-c" id="copy-year">©</div>
+    <div class="sl-c sl-s2">Runs locally on 127.0.0.1 · writes MTMR's items.json</div>
+    <div class="sl-c"><a class="sl-top" href="#top" data-go="#top">Back to top <span aria-hidden="true">↑</span></a></div>
+  </div>
+  <div class="sl-row sl-word" id="wordmark" data-word="FLEX" role="img" aria-label="FLEX">
+    <span class="sl-corner tl" aria-hidden="true"></span><span class="sl-corner tr" aria-hidden="true"></span>
+    <span class="sl-corner bl" aria-hidden="true"></span><span class="sl-corner br" aria-hidden="true"></span>
+  </div>
+</footer>
+
+</div>
+</div>
+
+<!-- ================= dialogs ================= -->
 <dialog id="dlg-profile" class="settings-dlg">
   <div class="dlg-head"><h3>Profile settings</h3><form method="dialog"><button class="ghost">Done</button></form></div>
       <div class="card" id="match-card">
@@ -143,7 +252,7 @@
   <div class="preset-grid" id="preset-grid"></div>
 </dialog>
 <dialog id="dlg-ai" class="wide">
-  <div class="dlg-head"><h3>✨ Build with AI</h3><span class="muted" id="ai-model-note"></span>
+  <div class="dlg-head"><h3>Build with AI</h3><span class="muted" id="ai-model-note"></span>
     <form method="dialog"><button class="ghost">Close</button></form></div>
   <div id="ai-key-box" class="ai-key"></div>
   <div class="ai-ask">

@@ -43,7 +43,8 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# icon: a Touch Bar strip on a rounded tile
+# icon: the brand mark from the editor's nav (a chamfered frame with an ink bar
+# and an orange bar) on grey paper ruled like the editor's grid
 ICONSET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$ICONSET"
 osascript -l JavaScript - "$ICONSET/icon_512x512@2x.png" <<'JXA'
 ObjC.import('AppKit');
@@ -52,11 +53,41 @@ function run(argv) {
   $.NSGraphicsContext.saveGraphicsState;
   $.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep));
   var c = function (r, g, b, a) { return $.NSColor.colorWithSRGBRedGreenBlueAlpha(r / 255, g / 255, b / 255, a === undefined ? 1 : a); };
-  var tile = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(100, 100, 824, 824), 185, 185);
-  $.NSGradient.alloc.initWithStartingColorEndingColor(c(10, 102, 255), c(125, 60, 255)).drawInBezierPathAngle(tile, -60);
-  c(0, 0, 0).set; $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(170, 420, 684, 184), 40, 40).fill;
-  var keys = [[200, c(72, 72, 74)], [330, c(29, 185, 84)], [460, c(72, 72, 74)], [590, c(255, 61, 113)], [720, c(72, 72, 74)]];
-  keys.forEach(function (k) { k[1].set; $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(k[0], 452, 104, 120), 22, 22).fill; });
+  var poly = function (pts) { var p = $.NSBezierPath.bezierPath; p.moveToPoint($.NSMakePoint(pts[0][0], pts[0][1]));
+    for (var i = 1; i < pts.length; i++) p.lineToPoint($.NSMakePoint(pts[i][0], pts[i][1])); p.closePath; return p; };
+  var rect = function (x, y, w, h) { return $.NSBezierPath.bezierPathWithRect($.NSMakeRect(x, y, w, h)); };
+  var INK = c(17, 17, 16), PAPER = c(227, 227, 224), CELL = c(244, 244, 242), ACC = c(255, 106, 26), LINE = c(17, 17, 16, 0.16);
+  // the tile: grey paper in macOS's squircle (a superellipse, n = 5) on the 824 pt icon grid
+  var L = 100, R = 924, B = 100, T = 924, half = 412, sq = [];
+  for (var i = 0; i < 360; i++) {
+    var t = i / 360 * 2 * Math.PI, ct = Math.cos(t), st = Math.sin(t);
+    sq.push([512 + half * (ct < 0 ? -1 : 1) * Math.pow(Math.abs(ct), 0.4), 512 + half * (st < 0 ? -1 : 1) * Math.pow(Math.abs(st), 0.4)]);
+  }
+  var tile = poly(sq);
+  // soft drop shadow, then the paper
+  $.NSGraphicsContext.saveGraphicsState;
+  var sh = $.NSShadow.alloc.init; sh.shadowColor = c(0, 0, 0, 0.28); sh.shadowBlurRadius = 28; sh.shadowOffset = $.NSMakeSize(0, -12); sh.set;
+  PAPER.set; tile.fill;
+  $.NSGraphicsContext.restoreGraphicsState;
+  // inside the tile: the hairline grid (4 columns, rows), a lighter header cell
+  $.NSGraphicsContext.saveGraphicsState;
+  tile.addClip;
+  CELL.set; rect(L, 718, R - L, T - 718).fill;
+  LINE.set;
+  [306, 512, 718].forEach(function (x) { rect(x - 2, B, 4, T - B).fill; });
+  rect(L, 716, R - L, 4).fill; rect(L, 304, R - L, 4).fill;
+  $.NSGraphicsContext.restoreGraphicsState;
+  // the brand mark (26-unit drawing, 18 px per unit), centred: chamfered frame, ink bar, orange bar
+  var u = 18, ox = 512 - 13 * u, oy = 512 + 13 * u;
+  var P = function (x, y) { return [ox + x * u, oy - y * u]; };
+  var frame = poly([P(5, 2), P(21, 2), P(24, 5), P(24, 21), P(21, 24), P(5, 24), P(2, 21), P(2, 5)]);
+  PAPER.set; frame.fill;
+  frame.lineWidth = 1.6 * u; frame.lineJoinStyle = $.NSMiterLineJoinStyle; INK.set; frame.stroke;
+  INK.set; rect(ox + 8 * u, oy - 15.5 * u, 3.2 * u, 5.5 * u).fill;
+  ACC.set; rect(ox + 14.8 * u, oy - 15.5 * u, 3.2 * u, 5.5 * u).fill;
+  // orange squares on two grid crossings, as on the footer wordmark's corners
+  ACC.set; var q = 28;
+  rect(306 - q / 2, 718 - q / 2, q, q).fill; rect(718 - q / 2, 306 - q / 2, q, q).fill;
   $.NSGraphicsContext.restoreGraphicsState;
   rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()).writeToFileAtomically(argv[0], true);
   return "ok";
