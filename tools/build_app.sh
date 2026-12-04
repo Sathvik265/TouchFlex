@@ -1,47 +1,163 @@
 #!/bin/bash
-# Builds dist/TouchFlex.app (menu bar app: engine + editor window; quitting
-# restores plain MTMR). Needs Xcode Command Line Tools (swiftc) and python3.
-# Usage: tools/build_app.sh [--install]   (--install copies it to /Applications)
+# Builds dist/TouchFlex.app: menu bar app = TouchFlex engine + editor window + MTMR.
+#
+# MTMR (github.com/Toxblh/MTMR, MIT) is compiled from source into the TouchFlex
+# binary, pinned to MTMR_TAG / MTMR_COMMIT below, so no separate MTMR app runs.
+# Needs Xcode (swiftc, clang, actool), git and python3.
+#
+# Usage: tools/build_app.sh [--install] [--release] [--no-mtmr]
+#   --install   copy the app to /Applications (or ~/Applications)
+#   --release   universal (arm64 + x86_64) and bundle a standalone Python, so the
+#               app runs on Macs without python3; used by tools/release.sh
+#   --no-mtmr   old layout: no built-in MTMR, drive a separately installed MTMR.app
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$HERE/dist/TouchFlex.app"
+CACHE="$HERE/build"
+
+MTMR_TAG="v0.28"
+MTMR_COMMIT="74086d40f4e9b0a40f95cfb76c38022610ee3448"   # "Build 457 (0.28 beta 1)"
+MTMR_VERSION="0.28"
+# python-build-standalone (astral-sh), stripped install_only builds; sha256 from the release
+PY_RELEASE="20261201"
+PY_VERSION="3.12.16"
+PY_SHA_arm64="36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65"
+PY_SHA_x86_64="67787e702e1deee0e5b718668371b122ae3df669298890c47a5a1b03874b1607"
+
+INSTALL=0; RELEASE=0; WITH_MTMR=1
+for a in "$@"; do
+  case "$a" in
+    --install) INSTALL=1 ;;
+    --release) RELEASE=1 ;;
+    --no-mtmr) WITH_MTMR=0 ;;
+    *) echo "unknown option: $a" >&2; exit 2 ;;
+  esac
+done
+
 PY="$(command -v python3)"
 "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || { echo "Python 3.9+ required" >&2; exit 1; }
-rm -rf "$OUT"
-mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources/app"
+SDK="$(xcrun --show-sdk-path)"
+if [ $RELEASE = 1 ]; then ARCHS="arm64 x86_64"; else ARCHS="$(uname -m)"; fi
+MIN_OS=12.0
 
-swiftc -O -o "$OUT/Contents/MacOS/TouchFlex" "$HERE/app/main.swift"
+rm -rf "$OUT"
+mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources/app" "$OUT/Contents/Resources/LICENSES" "$CACHE"
+
+# ---- MTMR source, pinned ----------------------------------------------------
+M=""
+if [ $WITH_MTMR = 1 ]; then
+  SRC="$CACHE/MTMR-$MTMR_TAG"
+  if [ ! -d "$SRC/.git" ] || [ "$(git -C "$SRC" rev-parse HEAD)" != "$MTMR_COMMIT" ]; then
+    rm -rf "$SRC"
+    git clone -q --depth 1 --branch "$MTMR_TAG" https://github.com/Toxblh/MTMR.git "$SRC"
+  fi
+  [ "$(git -C "$SRC" rev-parse HEAD)" = "$MTMR_COMMIT" ] || { echo "MTMR $MTMR_TAG is not commit $MTMR_COMMIT" >&2; exit 1; }
+  M="$SRC/MTMR"
+  cp "$SRC/LICENSE" "$OUT/Contents/Resources/LICENSES/MTMR-LICENSE.txt"
+fi
+
+# ---- the binary: TouchFlex (+ MTMR), one slice per arch, then lipo ------------
+SLICES=()
+for ARCH in $ARCHS; do
+  T="$ARCH-apple-macos$MIN_OS"
+  OBJ="$CACHE/obj-$ARCH"; rm -rf "$OBJ"; mkdir -p "$OBJ"
+  SWIFT=("$HERE/app/main.swift")
+  EXTRA=()
+  if [ $WITH_MTMR = 1 ]; then
+    for f in "$M"/CBridge/*.m "$M"/CBridge/*.c; do
+      clang -c -O2 -fobjc-arc -fmodules -target "$T" -isysroot "$SDK" -I"$M/CBridge" "$f" -o "$OBJ/$(basename "$f").o"
+    done
+    SWIFT+=("$HERE/app/mtmr_host.swift")
+    while IFS= read -r f; do SWIFT+=("$f"); done < <(find "$M" -name '*.swift' ! -name AppDelegate.swift | sort)
+    EXTRA=(-D BUILTIN_MTMR -import-objc-header "$M/CBridge/TouchBarPrivateApi-Bridging.h" -I "$M/CBridge"
+           -F "$SDK/System/Library/PrivateFrameworks"
+           -framework DFRFoundation -framework CoreBrightness -framework MultitouchSupport -framework CoreDisplay
+           "$OBJ"/*.o)
+  fi
+  swiftc -O -swift-version 5 -target "$T" -sdk "$SDK" ${EXTRA[@]+"${EXTRA[@]}"} "${SWIFT[@]}" -o "$OBJ/TouchFlex"
+  SLICES+=("$OBJ/TouchFlex")
+done
+lipo -create "${SLICES[@]}" -output "$OUT/Contents/MacOS/TouchFlex"
 # the engine's AppleScript helper: the same binary, run with --osa-helper. Kept out of
 # Contents/MacOS so LaunchServices does not register it as a second TouchFlex app.
 mkdir -p "$OUT/Contents/Helpers"
 cp "$OUT/Contents/MacOS/TouchFlex" "$OUT/Contents/Helpers/touchflex-osa-helper"
 
+# MTMR's resources: its image assets (widget icons) and the default preset it
+# copies to items.json when there is none
+if [ $WITH_MTMR = 1 ]; then
+  xcrun actool "$M/Assets.xcassets" --compile "$OUT/Contents/Resources" --platform macosx \
+    --minimum-deployment-target "$MIN_OS" --output-format human-readable-text --notices --warnings >/dev/null
+  cp "$M/defaultPreset.json" "$OUT/Contents/Resources/"
+fi
+
 # engine, editor and preset library
 rsync -a --exclude __pycache__ --exclude '*.pyc' "$HERE/touchflex" "$HERE/web" "$HERE/presets" "$OUT/Contents/Resources/app/"
+cp "$HERE/presets/LICENSE" "$OUT/Contents/Resources/LICENSES/MTMR-presets-LICENSE.txt" 2>/dev/null || true
 
+# ---- bundled Python (release builds) -------------------------------------------
+if [ $RELEASE = 1 ]; then
+  PYDIR="$CACHE/python-$PY_VERSION"
+  if [ ! -x "$PYDIR/universal/bin/python3" ]; then
+    rm -rf "$PYDIR"; mkdir -p "$PYDIR"
+    for ARCH in arm64 x86_64; do
+      [ $ARCH = arm64 ] && TRIPLE=aarch64-apple-darwin || TRIPLE=x86_64-apple-darwin
+      SHA_VAR="PY_SHA_$ARCH"; WANT="${!SHA_VAR}"
+      TGZ="$PYDIR/py-$ARCH.tar.gz"
+      curl -fsSL -o "$TGZ" "https://github.com/astral-sh/python-build-standalone/releases/download/$PY_RELEASE/cpython-$PY_VERSION+$PY_RELEASE-$TRIPLE-install_only_stripped.tar.gz"
+      GOT="$(shasum -a 256 "$TGZ" | awk '{print $1}')"
+      [ "$GOT" = "$WANT" ] || { echo "Python $ARCH checksum mismatch: $GOT" >&2; exit 1; }
+      mkdir -p "$PYDIR/$ARCH"; tar -xzf "$TGZ" -C "$PYDIR/$ARCH"
+    done
+    # one universal tree: arm64's files, with every Mach-O merged with its x86_64 twin
+    cp -R "$PYDIR/arm64/python" "$PYDIR/universal"
+    ( cd "$PYDIR/arm64/python" && find . -type f ) | while IFS= read -r f; do
+      if file -b "$PYDIR/arm64/python/$f" | grep -q Mach-O; then
+        lipo -create "$PYDIR/arm64/python/$f" "$PYDIR/x86_64/python/$f" -output "$PYDIR/universal/$f"
+      fi
+    done
+    # trim what an engine never imports
+    L="$PYDIR/universal/lib/python${PY_VERSION%.*}"
+    rm -rf "$L/test" "$L/idlelib" "$L/tkinter" "$L/turtledemo" "$L/ensurepip" "$L/lib2to3" "$L/pydoc_data" \
+      "$L"/lib-dynload/_tkinter* "$PYDIR/universal/lib"/libtcl* "$PYDIR/universal/lib"/libtk* "$PYDIR/universal/lib"/tcl* \
+      "$PYDIR/universal/lib"/tk* "$PYDIR/universal/include" "$PYDIR/universal/share"
+    find "$PYDIR/universal" -name __pycache__ -prune -exec rm -rf {} +
+  fi
+  cp -R "$PYDIR/universal" "$OUT/Contents/Resources/python"
+  cp "$PYDIR/arm64/python/lib/python${PY_VERSION%.*}/LICENSE.txt" "$OUT/Contents/Resources/LICENSES/Python-LICENSE.txt" 2>/dev/null || true
+fi
+
+# ---- Info.plist ----------------------------------------------------------------
 VERSION="$("$PY" -c "import sys; sys.path.insert(0, '$HERE'); import touchflex; print(touchflex.__version__)")"
-cat > "$OUT/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key><string>local.touchflex.app</string>
-  <key>CFBundleName</key><string>TouchFlex</string>
-  <key>CFBundleDisplayName</key><string>TouchFlex</string>
-  <key>CFBundleExecutable</key><string>TouchFlex</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>LSMinimumSystemVersion</key><string>12.0</string>
-  <key>LSUIElement</key><true/>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSAppleEventsUsageDescription</key>
-  <string>TouchFlex reads your browser's tabs and what is playing in Spotify, Music or YouTube to show them on the Touch Bar.</string>
-  <key>TFPython</key><string>$PY</string>
-</dict>
-</plist>
-PLIST
+"$PY" - "$OUT/Contents/Info.plist" "$VERSION" "$PY" "$WITH_MTMR" "$MTMR_VERSION" <<'PYPLIST'
+import plistlib, sys
+out, version, py, with_mtmr, mtmr_version = sys.argv[1:6]
+info = {
+    "CFBundleIdentifier": "local.touchflex.app",
+    "CFBundleName": "TouchFlex", "CFBundleDisplayName": "TouchFlex", "CFBundleExecutable": "TouchFlex",
+    "CFBundlePackageType": "APPL", "CFBundleShortVersionString": version, "CFBundleVersion": version,
+    "CFBundleIconFile": "AppIcon", "LSMinimumSystemVersion": "12.0", "LSUIElement": True,
+    "NSHighResolutionCapable": True,
+    "NSAppleEventsUsageDescription": "TouchFlex reads your browser's tabs and what is playing in Spotify, Music "
+        "or YouTube to show them on the Touch Bar, and runs the AppleScript buttons you add.",
+    "NSHumanReadableCopyright": "TouchFlex. Includes MTMR (MIT, Anton Palgunov) and Python (PSF License).",
+    "TFPython": py,
+}
+if with_mtmr == "1":
+    info["TFMTMRVersion"] = mtmr_version
+    # what MTMR's widgets may ask macOS for, worded for TouchFlex
+    info.update({
+        "NSCalendarsUsageDescription": "TouchFlex shows your next calendar events on the Touch Bar (Up Next widget).",
+        "NSLocationUsageDescription": "The Touch Bar weather widget uses your location.",
+        "NSLocationWhenInUseUsageDescription": "The Touch Bar weather widget uses your location.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "The Touch Bar weather widget uses your location.",
+        "NSBluetoothAlwaysUsageDescription": "TouchFlex shows the battery level of Bluetooth devices on the Touch Bar.",
+        "NSBluetoothPeripheralUsageDescription": "TouchFlex shows the battery level of Bluetooth devices on the Touch Bar.",
+        "NSAppleMusicUsageDescription": "TouchFlex shows what is playing in Music on the Touch Bar.",
+    })
+with open(out, "wb") as f:
+    plistlib.dump(info, f)
+PYPLIST
 
 # icon: the brand mark from the editor's nav (a chamfered frame with an ink bar
 # and an orange bar) on grey paper ruled like the editor's grid
@@ -101,18 +217,21 @@ iconutil -c icns "$ICONSET" -o "$OUT/Contents/Resources/AppIcon.icns"
 
 # Sign with a stable identity if there is one (TOUCHFLEX_SIGN_ID, else the first
 # "Apple Development" certificate): macOS ties the Accessibility / Automation
-# permissions to it, so they survive rebuilds. Ad-hoc signing (-) works too, but
-# every rebuild then looks like a new app and the permissions must be re-granted.
-SIGN_ID="${TOUCHFLEX_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+# permissions to it, so they survive rebuilds. Release builds are always signed
+# ad-hoc (-): an Apple Development signature only works on this Mac.
+SIGN_ID="${TOUCHFLEX_SIGN_ID:-}"
+if [ $RELEASE = 0 ] && [ -z "$SIGN_ID" ]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')"
+fi
 if [ -n "$SIGN_ID" ] && codesign --force --deep -s "$SIGN_ID" "$OUT" >/dev/null 2>&1; then
   echo "signed with $SIGN_ID"
 else
-  codesign --force --deep -s - "$OUT" >/dev/null 2>&1
+  codesign --force --deep -s - "$OUT" >/dev/null
   echo "signed ad-hoc (permissions reset on every rebuild)"
 fi
-echo "built $OUT"
+echo "built $OUT ($(lipo -archs "$OUT/Contents/MacOS/TouchFlex"); MTMR built in: $([ $WITH_MTMR = 1 ] && echo "$MTMR_VERSION" || echo no); bundled Python: $([ $RELEASE = 1 ] && echo "$PY_VERSION" || echo no))"
 
-if [ "${1:-}" = "--install" ]; then
+if [ $INSTALL = 1 ]; then
   DEST=/Applications
   [ -w "$DEST" ] || DEST="$HOME/Applications"
   mkdir -p "$DEST"

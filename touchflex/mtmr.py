@@ -51,7 +51,15 @@ def parse_version(s):
     return tuple(int(n) for n in nums[:3]) if nums else None
 
 
+def embedded_version():
+    """MTMR's version when it is built into TouchFlex.app (the app sets
+    TOUCHFLEX_MTMR_EMBEDDED for its engine), else None."""
+    return os.environ.get("TOUCHFLEX_MTMR_EMBEDDED") or None
+
+
 def installed_version():
+    if embedded_version():
+        return embedded_version()
     app = mtmr_app_path()
     try:
         with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
@@ -61,6 +69,8 @@ def installed_version():
 
 
 def mtmr_running():
+    if embedded_version():
+        return True   # MTMR is the app that started this engine
     try:
         r = subprocess.run(["/usr/bin/pgrep", "-x", "MTMR"], capture_output=True, timeout=3)
         return r.returncode == 0
@@ -76,6 +86,7 @@ def status():
         "mtmrVersion": v,
         "mtmrSupported": bool(pv and pv[:2] >= MIN_VERSION),
         "mtmrRunning": mtmr_running(),
+        "mtmrBuiltIn": bool(embedded_version()),
         "itemsPath": p,
         "itemsExists": os.path.exists(p),
         "originalBackup": os.path.exists(original_backup_path()),

@@ -208,8 +208,8 @@ async function pollSystem() {
 function renderHeader() {
   const s = S.status || {}; const p = $("pills"); p.replaceChildren();
   const pill = (text, cls) => p.append(el("span", { class: `pill ${cls || ""}`, text }));
-  pill(`MTMR ${s.mtmrVersion || "not found"}`, s.mtmrSupported ? "ok" : "bad");
-  pill(s.mtmrRunning ? "MTMR running" : "MTMR not running", s.mtmrRunning ? "ok" : "warn");
+  pill(s.mtmrBuiltIn ? `MTMR ${s.mtmrVersion} built in` : `MTMR ${s.mtmrVersion || "not found"}`, s.mtmrSupported ? "ok" : "bad");
+  if (!s.mtmrBuiltIn) pill(s.mtmrRunning ? "MTMR running" : "MTMR not running", s.mtmrRunning ? "ok" : "warn");
   pill(S.watch?.running ? "URL watcher on" : "URL watcher off", S.watch?.running ? "ok" : "");
   if (S.state?.paused) pill("paused (original config restored)", "warn");
   else if (!S.state?.activated) pill("not applied yet", "warn");

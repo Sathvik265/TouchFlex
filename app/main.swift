@@ -8,9 +8,14 @@
 //  * `Contents/Helpers/touchflex-osa-helper --osa-helper` (this same binary,
 //    started by the engine): a long-lived AppleScript
 //    runner, so the engine does not launch osascript/lsappinfo every second.
+//  * Built-in MTMR (release builds, compiled with -D BUILTIN_MTMR): MTMR's own
+//    sources are part of this binary and mtmr_host.swift starts them, so no
+//    separate MTMR app runs. Without it, TouchFlex drives a separately
+//    installed MTMR.app, as before.
 //  * Quit: restores your plain MTMR configuration (the items.json you had
-//    before TouchFlex, or your later edits to it) and stops the engine, so
-//    only normal MTMR is left running.
+//    before TouchFlex, or your later edits to it) and stops the engine. With a
+//    separate MTMR, only normal MTMR is left running; with the built-in one the
+//    Touch Bar goes back to macOS's own.
 import AppKit
 import ApplicationServices
 import WebKit
@@ -25,17 +30,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     private var webView: WKWebView?
     private var active = false
     private var stateLine = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
-    private var pauseItem = NSMenuItem(title: "Pause (show plain MTMR)", action: #selector(togglePause), keyEquivalent: "p")
+    private var pauseItem = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "p")
     private var quitting = false
+    /// MTMR runs inside this app (built-in) rather than as the separate MTMR.app.
+    private var builtIn = false
+    private var pauseTitle: String { builtIn ? "Pause (show my original layout)" : "Pause (show plain MTMR)" }
+    private var quitTitle: String { builtIn ? "Quit TouchFlex" : "Quit TouchFlex (restore plain MTMR)" }
 
     private var info: [String: Any] { Bundle.main.infoDictionary ?? [:] }
-    private var python: String { info["TFPython"] as? String ?? "/usr/bin/python3" }
+    /// Release builds carry their own Python (Contents/Resources/python); dev builds
+    /// use the python3 recorded at build time.
+    private var python: String {
+        let bundled = (Bundle.main.resourcePath ?? "") + "/python/bin/python3"
+        if FileManager.default.isExecutableFile(atPath: bundled) { return bundled }
+        return info["TFPython"] as? String ?? "/usr/bin/python3"
+    }
     private var appDir: String { (Bundle.main.resourcePath ?? "") + "/app" }
     private var logPath: String { NSHomeDirectory() + "/.touchflex/logs/app.log" }
 
     // MARK: launch
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        #if BUILTIN_MTMR
+        // a separate MTMR.app would fight the built-in one over the Touch Bar
+        builtIn = MTMRHost.resolveStandalone(asking: true)
+        if builtIn { MTMRHost.start() }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appLaunched(_:)),
+                                                          name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        #endif
         buildMenu()
         buildKeyMenu()
         DispatchQueue.global().async {
@@ -91,13 +113,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         menu.addItem(item("Open Editor in Browser", #selector(openInBrowser), ""))
         menu.addItem(.separator())
         menu.addItem(item("Apply Profiles Now", #selector(applyProfiles), "a"))
+        pauseItem.title = pauseTitle
         pauseItem.target = self
         menu.addItem(pauseItem)
+        #if BUILTIN_MTMR
+        menu.addItem(.separator())
+        if builtIn {
+            let bar = NSMenuItem(title: "Touch Bar", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            sub.addItem(check("Hide Control Strip", #selector(toggleControlStrip), MTMRHost.controlStripHidden))
+            sub.addItem(check("Haptic Feedback", #selector(toggleHaptic), MTMRHost.hapticFeedback))
+            sub.addItem(check("Volume/Brightness Gestures", #selector(toggleGestures), MTMRHost.gestures))
+            bar.submenu = sub
+            menu.addItem(bar)
+        }
+        startAtLoginItem.target = self
+        startAtLoginItem.state = MTMRHost.startsAtLogin
+        menu.addItem(startAtLoginItem)
+        #endif
         menu.addItem(.separator())
         menu.addItem(item("Show Log", #selector(openLog), ""))
-        menu.addItem(item("Quit TouchFlex (restore plain MTMR)", #selector(quit), "q"))
+        menu.addItem(item(quitTitle, #selector(quit), "q"))
         status.menu = menu
     }
+
+    #if BUILTIN_MTMR
+    private var startAtLoginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleStartAtLogin(_:)), keyEquivalent: "")
+
+    private func check(_ title: String, _ sel: Selector, _ on: Bool) -> NSMenuItem {
+        let i = item(title, sel, "")
+        i.state = on ? .on : .off
+        return i
+    }
+    @objc func toggleControlStrip(_ sender: NSMenuItem) { MTMRHost.controlStripHidden.toggle(); sender.state = MTMRHost.controlStripHidden ? .on : .off }
+    @objc func toggleHaptic(_ sender: NSMenuItem) { MTMRHost.hapticFeedback.toggle(); sender.state = MTMRHost.hapticFeedback ? .on : .off }
+    @objc func toggleGestures(_ sender: NSMenuItem) { MTMRHost.gestures.toggle(); sender.state = MTMRHost.gestures ? .on : .off }
+    @objc func toggleStartAtLogin(_ sender: NSMenuItem) { MTMRHost.toggleStartAtLogin(); sender.state = MTMRHost.startsAtLogin }
+
+    /// The separate MTMR app started later (e.g. its own login item): offer to quit it.
+    @objc func appLaunched(_ note: Notification) {
+        guard builtIn, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier == MTMRHost.standaloneBundleId else { return }
+        DispatchQueue.main.async { MTMRHost.resolveStandalone(asking: true) }
+    }
+    #endif
 
     private func item(_ title: String, _ sel: Selector, _ key: String) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: sel, keyEquivalent: key)
@@ -128,6 +187,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         var env = ProcessInfo.processInfo.environment
         env["PYTHONPATH"] = appDir
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        #if BUILTIN_MTMR
+        // tell the engine MTMR is this app: its version, and that it is running
+        if builtIn { env["TOUCHFLEX_MTMR_EMBEDDED"] = MTMRHost.version }
+        #endif
         // The helper is a copy of this binary in Contents/Helpers: run from there it is not
         // registered as a second "TouchFlex" app (which broke `quit app id …` and ⌘Tab).
         let helper = Bundle.main.bundlePath + "/Contents/Helpers/touchflex-osa-helper"
@@ -176,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         if code == 200 {
             active = true
             setState("TouchFlex active — your profiles are on the Touch Bar")
-            pauseItem.title = "Pause (show plain MTMR)"
+            pauseItem.title = pauseTitle
         } else {
             active = false
             let msg = res["error"] as? String ?? "engine not reachable"
@@ -190,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             let (code, res) = post("/api/restore", ["confirm": true])
             if code == 200 {
                 active = false
-                setState("Paused — plain MTMR is showing")
+                setState(builtIn ? "Paused — your original layout is showing" : "Paused — plain MTMR is showing")
                 pauseItem.title = "Resume TouchFlex profiles"
             } else {
                 alert("Could not restore MTMR", res["error"] as? String ?? "engine not reachable")
@@ -256,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         appMenu.addItem(item("Close Editor", #selector(closeEditor), "w"))
         appMenu.addItem(withTitle: "Hide TouchFlex", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(item("Quit TouchFlex (restore plain MTMR)", #selector(quit), "q"))
+        appMenu.addItem(item(quitTitle, #selector(quit), "q"))
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
@@ -287,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if quitting { return .terminateNow }
         quitting = true
-        setState("Restoring plain MTMR…")
+        setState(builtIn ? "Restoring your original layout…" : "Restoring plain MTMR…")
         let (code, res) = post("/api/restore", ["confirm": true], timeout: 8)
         if code != 200 {
             // engine not reachable: restore directly
@@ -295,7 +358,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             p.executableURL = URL(fileURLWithPath: python)
             p.arguments = ["-m", "touchflex", "restore"]
             p.currentDirectoryURL = URL(fileURLWithPath: appDir)
-            p.environment = ["PYTHONPATH": appDir, "HOME": NSHomeDirectory()]
+            var env = ["PYTHONPATH": appDir, "HOME": NSHomeDirectory()]
+            #if BUILTIN_MTMR
+            if builtIn { env["TOUCHFLEX_MTMR_EMBEDDED"] = MTMRHost.version }
+            #endif
+            p.environment = env
             try? p.run()
             p.waitUntilExit()
             if p.terminationStatus != 0 {

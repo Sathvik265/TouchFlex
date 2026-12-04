@@ -39,25 +39,48 @@ Everything runs locally on `127.0.0.1`. No Python dependencies (stdlib only), no
 
 ## Requirements
 
-- A Mac with a Touch Bar
-- **MTMR 0.28 or newer.** TouchFlex refuses to write `items.json` for older versions: 0.27 has no `matchAppId`/`keyCombo` and crashes on unknown keys. Update from MTMR's menu-bar icon → *Check for Updates…*
-- Python 3.9+
-- Optional: Xcode Command Line Tools, only for `tools/build-mtmr-validator.sh`
+- A MacBook Pro with a Touch Bar (Apple silicon or Intel), macOS 12 or later.
+
+That's all for the release download: TouchFlex.app includes MTMR 0.28 (built from its source) and its own Python. The CLI and building from source need Python 3.9+ and Xcode; the CLI also needs a separate [MTMR](https://github.com/Toxblh/MTMR) 0.28 or newer.
 
 ## Install
 
-### TouchFlex.app (recommended)
+### Download (recommended)
+
+1. Download `TouchFlex-<version>.dmg` from [Releases](https://github.com/Sathvik265/TouchFlex/releases), open it and drag **TouchFlex** to Applications.
+2. Open TouchFlex. It isn't notarized by Apple, so macOS blocks the first launch: open **System Settings → Privacy & Security** and click **Open Anyway**.
+3. Allow TouchFlex under **Privacy & Security → Accessibility**. Its keys send key presses, and the text-suggestions widget reads the field you type in.
+
+TouchFlex is one menu-bar app: MTMR runs inside it, so there's no second app to start. If the separate MTMR app is running, TouchFlex offers to quit it, since two copies would fight over the Touch Bar. Your MTMR layout (`~/Library/Application Support/MTMR/items.json`) is kept and becomes TouchFlex's fallback profile.
+
+- The editor opens in its own window the first time (menu: *Open Editor*).
+- **Pause** shows your original layout; **Resume** re-applies your profiles.
+- **Quit** puts your original `items.json` back and hands the Touch Bar back to macOS.
+- The menu also has MTMR's settings (*Touch Bar → Hide Control Strip, Haptic Feedback, Volume/Brightness Gestures*) and *Start at Login*.
+- Logs: `~/.touchflex/logs/app.log` (menu: *Show Log*).
+
+### Build from source
 
 ```bash
-tools/build_app.sh --install   # builds dist/TouchFlex.app and copies it to /Applications
+tools/build_app.sh --install   # builds dist/TouchFlex.app (MTMR built in) and copies it to /Applications
 ```
 
-TouchFlex lives in the menu bar and starts the engine on `127.0.0.1:8765`. The editor opens in its own window (menu: *Open Editor*).
+The build clones MTMR's source at a pinned tag and commit into `build/` and compiles it into the TouchFlex binary, leaving out only MTMR's own menu, updater and customizer. Options:
 
-- **Pause** puts your plain MTMR `items.json` back; **Resume** re-applies.
-- **Quit** restores your plain MTMR config and stops the engine.
-- If the app crashes, the TouchFlex layout stays in MTMR: run `python3 -m touchflex restore`, or open and quit the app.
-- Logs: `~/.touchflex/logs/app.log`. To start at login, add TouchFlex in System Settings → General → Login Items.
+- `--release`: universal (arm64 + x86_64) and bundles a checksum-verified standalone Python (python-build-standalone).
+- `--no-mtmr`: the old layout, driving a separately installed MTMR.app.
+
+### Make a release
+
+```bash
+tools/release.sh             # tests, universal build, dist/TouchFlex-<version>.dmg + .sha256
+```
+
+```bash
+tools/release.sh --publish   # also tags v<version> and creates the GitHub Release (needs gh)
+```
+
+Bump `__version__` in `touchflex/__init__.py` first. Releases are signed ad-hoc, not notarized, so users get the *Open Anyway* step above and may need to re-allow Accessibility after an update.
 
 ### CLI / LaunchAgent
 
@@ -109,11 +132,12 @@ Live widgets (now playing, Claude usage, tab icons) read small files under `~/.t
 
 | Prompt | Why | Needed? |
 |---|---|---|
-| **Accessibility** for MTMR | Key-combo buttons (almost every button) | Yes |
-| **Automation**: MTMR → Brave / Chrome / Safari / VLC / Spotify | Copy-URL, player and tab-slot buttons, on first tap | For those buttons |
-| **Automation**: TouchFlex (or Python) → your browser | URL profiles and tab widgets read the active tab | For URL profiles |
-| **Accessibility** for TouchFlex | Text suggestions while typing | Optional |
+| **Accessibility** for TouchFlex | Key-combo buttons (almost every button) and text suggestions | Yes |
+| **Automation**: TouchFlex → Brave / Chrome / Safari / VLC / Spotify | Copy-URL, player and tab-slot buttons on first tap; URL profiles and tab widgets reading the active tab | For those features |
 | **Screen Recording** for TouchFlex | *Live thumbnails* in the Tab previews widget | Optional |
+| **Calendars / Location** for TouchFlex | MTMR's *Up Next* and *Weather* widgets, if you add them | Optional |
+
+With a separate MTMR (CLI or `--no-mtmr`), the Accessibility and button Automation prompts name MTMR instead, and URL profiles may name Python.
 
 YouTube player cards also need the browser's *Allow JavaScript from Apple Events* (Brave/Chrome: View › Developer; Safari: Develop menu). Reset a denied prompt in System Settings → Privacy & Security → Automation.
 
@@ -147,19 +171,19 @@ Exactly one enabled profile may be the fallback, and a bundle ID can't appear in
 - Firefox and Arc aren't supported for URL profiles or tab widgets (no AppleScript tab access). App profiles work for any app.
 - MTMR limits images to 24 × 24 pt and titles to one line of 15 pt white text; text size and colour can't be changed.
 - Tab widgets and live cards need TouchFlex running.
-- MTMR's own Customizer edits the same file, and TouchFlex's next apply overwrites it. Use one or the other.
-- If `items.json` didn't exist when MTMR started, quit and reopen MTMR once.
+- With a separate MTMR (CLI or `--no-mtmr`): MTMR's own Customizer edits the same file, and TouchFlex's next apply overwrites it. Use one or the other.
+- With a separate MTMR: if `items.json` didn't exist when MTMR started, quit and reopen MTMR once.
 - Preset-library items are third-party code; some call tools you may not have installed.
 
 ## Repo layout
 
 ```
 touchflex/   Python package: schema, compiler, MTMR writer/validator, URL watcher, server, presets, icons, tabs, cards, AI
-app/         Swift menu-bar app (main.swift)
+app/         Swift menu-bar app (main.swift) and the built-in MTMR host (mtmr_host.swift)
 web/         editor UI and icon library
 presets/     vendored Toxblh/MTMR-presets (public domain)
 scripts/     install.sh, uninstall.sh, run_tests.sh
-tools/       build_app.sh, MTMR validator build, icon library builder
+tools/       build_app.sh, release.sh, MTMR validator build, icon library builder
 tests/       unit, writer, API/security, watcher, preset, tab and card tests
 docs/        screenshots
 ```
