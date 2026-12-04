@@ -1,0 +1,346 @@
+<!doctype html>
+<html data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>TouchFlex brag</title>
+<!-- The editor's own stylesheet and stencil display face -->
+<link rel="stylesheet" href="../../web/style.css">
+<script src="../../web/stencil.js"></script>
+<script src="assets/markup.js"></script>
+<style>
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #121211; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--sl-paper);
+    font-family: var(--sl-font); color: var(--sl-ink); }
+  .scene { position: absolute; inset: 0; display: none; }
+  .abs { position: absolute; }
+  .vrule { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(236,235,230,.055); }
+  .corner { position: absolute; top: 42px; font-size: 18px; letter-spacing: .14em; text-transform: uppercase; color: var(--sl-muted); }
+  .corner .sl-sq { width: 9px; height: 9px; }
+  .center-x { left: 50%; transform: translateX(-50%); }
+  .holder { position: absolute; left: 50%; width: 952px; transform-origin: 50% 50%; }
+  .holder .sl-brk-wrap { background: var(--sl-cell); }
+  .caption { position: absolute; left: 0; right: 0; top: 92px; text-align: center; font-size: 44px; letter-spacing: -.01em; white-space: nowrap; }
+  .caption .sl-sq { width: 14px; height: 14px; margin-right: 18px; vertical-align: .16em; }
+  .label { font-size: 17px; letter-spacing: .14em; text-transform: uppercase; color: var(--sl-muted); white-space: nowrap; }
+  .label .sl-sq { width: 9px; height: 9px; }
+  .sl-stencil path { stroke-linecap: butt; }
+  #cursor { position: absolute; left: 0; top: 0; width: 38px; height: 38px; z-index: 50; pointer-events: none; transform-origin: 4px 4px; }
+  .ring { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border: 3px solid var(--sl-accent); border-radius: 50%; z-index: 49; opacity: 0; }
+
+  /* S1 */
+  #s1chip { position: absolute; left: 0; right: 0; top: 250px; text-align: center; }
+  #s1app { font-size: 58px; margin-top: 14px; letter-spacing: -.02em; height: 70px; position: relative; }
+  #s1app span { position: absolute; left: 0; right: 0; }
+  #s1app small { font-size: 26px; color: var(--sl-muted); margin-left: 14px; letter-spacing: 0; }
+  #s1head { position: absolute; left: 50%; top: 742px; }
+  #s1head svg { height: 92px; width: auto; color: var(--sl-ink); }
+
+  /* S2 */
+  #s2mark { position: absolute; left: 50%; top: 290px; display: flex; align-items: center; gap: 56px; transform: translateX(-50%); }
+  #s2mark .sl-brand-mark { width: 190px; height: 190px; }
+  #s2word svg { height: 176px; width: auto; }
+  #s2word { display: flex; gap: 40px; }
+  #s2tag { position: absolute; left: 0; right: 0; top: 640px; text-align: center; font-size: 46px; letter-spacing: -.01em; white-space: nowrap; }
+  .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--sl-accent); vertical-align: -.17em; margin-left: 6px; }
+
+  /* S3 */
+  #win { position: absolute; left: 240px; top: 200px; width: 1440px; height: 900px; transform-origin: 50% 0;
+    box-shadow: 0 0 0 1px rgba(236,235,230,.18), 0 40px 120px rgba(0,0,0,.6); overflow: hidden; background: #121211; }
+  #win img { position: absolute; left: 0; top: 0; width: 1440px; height: 900px; }
+
+  /* S4 */
+  #s4pal { position: absolute; left: 50%; top: 250px; width: 1036px; transform-origin: 50% 0; }
+  #s4pal .palette { grid-template-columns: repeat(7, 1fr); background: transparent; border: 0; gap: 0; }
+  #s4pal .pal { box-shadow: 0 0 0 1px var(--sl-line); }
+  .ghost { position: absolute; left: 0; top: 0; z-index: 40; transform-origin: 50% 50%; pointer-events: none; }
+  .ghost .tbi { box-shadow: 0 0 0 2px var(--sl-accent) inset, 0 10px 26px rgba(0,0,0,.6); }
+
+  /* S5 */
+  .s5lab { position: absolute; }
+
+  /* S6 */
+  #s6btn { position: absolute; left: 50%; top: 470px; transform-origin: 50% 50%; }
+  #s6btn button { font-size: 11px; }
+  #s6word { position: absolute; left: 50%; top: 300px; display: flex; align-items: center; gap: 44px; }
+  #s6word .sl-brand-mark { width: 150px; height: 150px; }
+  #s6word svg.sl-stencil { height: 132px; width: auto; }
+  #s6url { position: absolute; left: 0; right: 0; top: 590px; text-align: center; font-size: 50px; letter-spacing: -.01em; }
+  #s6sub { position: absolute; left: 0; right: 0; top: 690px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="vrule" style="left:320px"></div><div class="vrule" style="left:640px"></div><div class="vrule" style="left:960px"></div>
+  <div class="vrule" style="left:1280px"></div><div class="vrule" style="left:1600px"></div>
+  <div class="corner" style="left:60px"><span class="sl-sq acc"></span>TouchFlex · editor</div>
+  <div class="corner" id="counter" style="right:60px">01 / 06</div>
+
+  <section class="scene" id="s1">
+    <div id="s1chip"><div class="label"><span class="sl-sq acc"></span>Frontmost app</div><div id="s1app"></div></div>
+    <div id="s1strips"></div>
+    <div id="s1head"></div>
+  </section>
+
+  <section class="scene" id="s2">
+    <div id="s2mark"><div id="s2logo"></div><div id="s2word"></div></div>
+    <div id="s2tag"></div>
+  </section>
+
+  <section class="scene" id="s3">
+    <div class="caption" id="s3cap"><span class="sl-sq acc"></span>A profile per app. Or per website.</div>
+    <div id="win">
+      <img id="ed1" src="assets/editor-Brave.png"><img id="ed2" src="assets/editor-YouTube.png">
+      <div class="ring" id="ring3"></div>
+    </div>
+  </section>
+
+  <section class="scene" id="s4">
+    <div class="caption" id="s4cap"><span class="sl-sq acc"></span>Drag a key onto the bar.</div>
+    <div id="s4pal"></div>
+    <div class="holder" id="s4strip"></div>
+  </section>
+
+  <section class="scene" id="s5">
+    <div class="caption" id="s5cap"><span class="sl-sq acc"></span>Live cards: now playing, Claude usage.</div>
+    <div class="label s5lab" id="s5l1"><span class="sl-sq acc"></span>YouTube · in Brave</div>
+    <div class="holder" id="s5a"></div>
+    <div class="label s5lab" id="s5l2"><span class="sl-sq acc"></span>Claude · plan usage</div>
+    <div class="holder" id="s5b"></div>
+  </section>
+
+  <section class="scene" id="s6">
+    <div id="s6btn"><button class="sl-btn primary">Update Touch Bar <span class="sl-arr">→</span></button></div>
+    <div class="ring" id="ring6"></div>
+    <div id="s6word"><div id="s6logo"></div><div id="s6st"></div></div>
+    <div id="s6url"><span id="s6urlt"></span></div>
+    <div id="s6sub" class="label" style="font-size:20px"><span class="sl-sq acc"></span>100% local · stdlib Python · MTMR 0.28+</div>
+  </section>
+
+  <svg id="cursor" viewBox="0 0 24 24"><path d="M3 2 L3 19.5 L7.6 15.2 L10.6 22 L13.6 20.7 L10.7 14 L17 14 Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, p) => a + (b - a) * p;
+const P = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const eio = (x) => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const eback = (x) => { const c1 = 1.4, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const frag = (html) => { const d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; };
+
+const SCENES = [['s1', 0, 3], ['s2', 3, 6], ['s3', 6, 10], ['s4', 10, 14], ['s5', 14, 17], ['s6', 17, 21]];
+const DUR = 21;
+
+// Split a stencil SVG into one path per stroke so each can draw on.
+function drawable(svg, color) {
+  const p = svg.querySelector('path'); const d = p.getAttribute('d'); const sw = p.getAttribute('stroke-width');
+  p.remove();
+  const parts = d.match(/M[^M]+/g) || [];
+  for (const seg of parts) { const q = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    q.setAttribute('d', seg); q.setAttribute('stroke-width', sw); q.setAttribute('pathLength', '1');
+    q.setAttribute('stroke-dasharray', '1 1'); svg.append(q); }
+  if (color) svg.style.color = color;
+  return svg;
+}
+function drawOn(svg, p, spread = .55) {
+  const ps = svg.querySelectorAll('path'); const n = ps.length;
+  ps.forEach((q, i) => { const a = (i / Math.max(1, n - 1)) * spread; const k = eo(P(p, a, a + (1 - spread)));
+    q.setAttribute('stroke-dashoffset', String(1 - k)); });
+}
+const brandMark = () => frag(M.header).querySelector('.sl-brand-mark').cloneNode(true);
+
+// ---------- build ----------
+const strip = (key) => frag(M['strip_' + key]);
+const S1 = [['Brave', 'Brave', ''], ['YouTube', 'YouTube', 'in Brave · youtube.com/watch'], ['Claude', 'Claude', '']];
+S1.forEach(([k, name, sub], i) => {
+  const h = document.createElement('div'); h.className = 'holder'; h.id = 's1h' + i; h.append(strip(k)); $('s1strips').append(h);
+  const sp = document.createElement('span'); sp.id = 's1n' + i; sp.innerHTML = name + (sub ? `<small>${sub}</small>` : ''); $('s1app').append(sp);
+});
+const head1 = drawable(Stencil.make('A Touch Bar for every app', { sw: 1, gap: .34 }));
+$('s1head').append(head1);
+
+$('s2logo').append(brandMark());
+const w2a = drawable(Stencil.make('Touch', { sw: 1, gap: .34 })), w2b = drawable(Stencil.make('Flex', { sw: 1, gap: .34 }), 'var(--sl-accent)');
+$('s2word').append(w2a, w2b);
+const TAG = 'Context-aware Touch Bar layouts for MTMR.';
+
+// S4: real palette tiles + real Brave strip with a new Reload key slot
+const palSrc = frag(M.palette_Brave);
+const pal = document.createElement('div'); pal.className = 'palette';
+const tiles = [...palSrc.querySelectorAll(':scope > .pal')].slice(0, 7);
+tiles.forEach((t) => pal.append(t)); $('s4pal').append(pal);
+const s4wrap = strip('Brave'); $('s4strip').append(s4wrap);
+const left = s4wrap.querySelector('.tbz.left');
+const proto = left.children[3];                         // a real strip key (chevron.right) to copy sizing from
+const slot = proto.cloneNode(true); slot.removeAttribute('data-index');
+slot.querySelector('img').src = tiles[2].querySelector('img').src;   // Reload icon from the palette tile
+slot.setAttribute('aria-label', 'arrow.clockwise — cmd+r');
+left.insertBefore(slot, left.children[4]);
+const slotImg = slot.querySelector('.tbi-inner');
+const SLOT_W = parseFloat(proto.style.width), GAP = parseFloat(left.style.gap);
+slot.style.overflow = 'hidden';
+const ghost = document.createElement('div'); ghost.className = 'ghost';
+ghost.append(tiles[2].querySelector('.tbi').cloneNode(true)); $('s4').append(ghost);
+
+// S5
+$('s5a').append(strip('YouTube')); $('s5b').append(strip('Claude'));
+const findTbi = (root, txt) => [...root.querySelectorAll('.tbi')].filter((n) => n.textContent.includes(txt));
+const ytCard = findTbi($('s5a'), 'Video title'), clCard = findTbi($('s5b'), '%').slice(0, 1);
+
+// S6
+$('s6logo').append(brandMark());
+const w6 = drawable(Stencil.make('Touch', { sw: 1, gap: .34 })), w6b = drawable(Stencil.make('Flex', { sw: 1, gap: .34 }), 'var(--sl-accent)');
+$('s6st').append(w6, w6b); $('s6st').style.display = 'flex'; $('s6st').style.gap = '30px';
+const URL6 = 'github.com/Sathvik265/TouchFlex';
+
+const cursor = $('cursor');
+function setCursor(x, y, o = 1, press = 0, parent = $('stage')) {
+  if (cursor.parentElement !== parent) parent.append(cursor);
+  cursor.style.opacity = o; cursor.style.transform = `translate(${x}px,${y}px) scale(${1 - .14 * press})`;
+}
+function ring(el, x, y, p) {   // click ripple, p in 0..1
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.opacity = p > 0 && p < 1 ? (1 - p) : 0; el.style.transform = `scale(${1 + 3.5 * eo(p)})`;
+}
+function rev(el, t, a, d = .3, dy = 18) {   // reveal: fade + rise + left-to-right wipe
+  const k = eo(P(t, a, a + d));
+  el.style.opacity = k; el.style.clipPath = `inset(-20% ${(1 - k) * 100}% -20% 0)`;
+  el.style.translate = `0 ${(1 - k) * dy}px`;
+}
+const stageRect = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+
+// ---------- render(t) ----------
+function render(t) {
+  let cur = null;
+  for (const [id, a, b] of SCENES) {
+    const on = t >= a && t < b || (id === 's6' && t >= b);
+    $(id).style.display = on ? 'block' : 'none';
+    if (on) cur = [id, a, b];
+  }
+  const [sid, sa, sb] = cur; const idx = SCENES.findIndex((s) => s[0] === sid);
+  $('counter').textContent = `0${idx + 1} / 06`;
+  const lt = t - sa;
+  // shared exit: old content out over the scene's last 0.15 s (not for the last scene)
+  const ex = sid === 's6' ? 0 : eo(P(t, sb - .15, sb));
+  $(sid).style.opacity = 1 - ex; $(sid).style.translate = `0 ${-14 * ex}px`;
+  cursor.style.opacity = 0;
+
+  if (sid === 's1') {
+    const k = Math.min(2, Math.floor(t));
+    S1.forEach((_, i) => {
+      const h = $('s1h' + i), n = $('s1n' + i);
+      const pin = eo(P(t, i, i + .16)), pout = i < 2 ? eo(P(t, i + 1 - .07, i + 1)) : 0;
+      const vis = i === k ? 1 : 0;
+      const o = vis * (i === 0 ? 1 : pin) * (1 - pout);
+      const dy = i === 0 ? 0 : (1 - pin) * 34;
+      h.style.opacity = o; h.style.top = (540 + dy) + 'px';
+      h.style.transform = `translate(-50%,-50%) scale(${1.85 + (i === 0 ? .03 * (1 - eo(P(t, 0, .4))) : 0)})`;
+      n.style.opacity = o; n.style.translate = `0 ${dy * .6}px`;
+    });
+    drawOn(head1, P(t, .05, .55));
+    head1.parentElement.style.transform = 'translateX(-50%)';
+  }
+
+  if (sid === 's2') {
+    const mk = $('s2logo'); const km = eback(P(t, 3.0, 3.35));
+    mk.style.opacity = P(t, 3.0, 3.15); mk.style.transform = `scale(${.7 + .3 * km})`;
+    drawOn(w2a, P(t, 3.05, 3.65)); drawOn(w2b, P(t, 3.25, 3.85));
+    const n = Math.round(TAG.length * P(t, 3.6, 4.15));
+    $('s2tag').innerHTML = TAG.slice(0, n) + (t < 5.0 || Math.floor(t * 2) % 2 === 0 ? '<span class="caret"></span>' : '<span class="caret" style="opacity:0"></span>');
+    $('s2tag').style.opacity = t >= 3.55 ? 1 : 0;
+  }
+
+  if (sid === 's3') {
+    rev($('s3cap'), t, 6.15, .3);
+    const win = $('win'); const kin = eo(P(t, 6.0, 6.45));
+    const zoom = .85 * (1 + .05 * eio(P(t, 6.4, 9.85)));
+    win.style.opacity = kin; win.style.transform = `translateY(${(1 - kin) * 80}px) scale(${zoom})`;
+    $('ed2').style.opacity = t >= 7.5 ? 1 : 0;   // a click is an instant swap
+    // cursor in window coordinates: start right, glide to the YouTube row, click on beat 15 (7.5 s)
+    const m = eio(P(t, 6.45, 7.32));
+    const x = lerp(1180, 205, m), y = lerp(640, 852, m) - Math.sin(m * Math.PI) * 120;
+    const press = t >= 7.42 && t < 7.58 ? Math.sin(P(t, 7.42, 7.58) * Math.PI) : 0;
+    const ca = P(t, 6.45, 6.6) * (1 - P(t, 9.6, 9.8));
+    const m2 = eio(P(t, 7.8, 8.6));   // drift toward the new hero name after the click
+    setCursor(lerp(x, 980, m2), lerp(y, 520, m2), ca, press, win);
+    ring($('ring3'), 205, 852, P(t, 7.5, 7.95));
+  }
+
+  if (sid === 's4') {
+    rev($('s4cap'), t, 10.1, .3);
+    const palBox = $('s4pal'); palBox.style.transform = `translateX(-50%) scale(1.5)`;
+    tiles.forEach((tile, i) => { const a = 10.12 + i * .0625, k = eback(P(t, a, a + .3));
+      tile.style.opacity = P(t, a, a + .12); tile.style.transform = `translateY(${(1 - k) * 26}px) scale(${.92 + .08 * k})`;
+      tile.querySelector('.pal-face').style.outline = i === 2 && t >= 10.95 && t < 11.25 ? '2px solid var(--sl-accent)' : 'none';
+      tile.querySelector('.pal-face').style.outlineOffset = '2px'; });
+    const sh = $('s4strip'); const ks = eo(P(t, 10.2, 10.55));
+    sh.style.opacity = ks; sh.style.top = (790 + (1 - ks) * 40) + 'px'; sh.style.transform = `translate(-50%,-50%) scale(1.85)`;
+    // slot opens as the ghost approaches, then the key lands
+    const g = eo(P(t, 11.9, 12.4));
+    slot.style.width = (SLOT_W * g) + 'px'; slot.style.marginLeft = (-GAP * (1 - g)) + 'px';
+    slot.style.opacity = g > .02 ? 1 : 0;
+    slot.style.background = t < 12.5 ? 'rgba(255,106,26,.16)' : '';
+    slotImg.style.opacity = eo(P(t, 12.5, 12.62));
+    slot.classList.toggle('selected', t >= 12.5 && t < 13.5);
+    // ghost path
+    const src = stageRect(tiles[2].querySelector('.pal-face .tbi'));
+    const sr = stageRect(slot); const dst = { cx: sr.x + (SLOT_W * 1.85) / 2, cy: sr.cy };
+    const d = eio(P(t, 11.05, 12.42));
+    const gx = lerp(src.cx, dst.cx, d), gy = lerp(src.cy, dst.cy, d) - Math.sin(d * Math.PI) * 60;
+    const gs = lerp(1.5, 1.85, d) * (1 + .06 * Math.sin(P(t, 11.0, 11.15) * Math.PI));
+    const gon = t >= 11.0 && t < 12.55;
+    ghost.style.opacity = gon ? (1 - P(t, 12.48, 12.55)) : 0;
+    ghost.style.transform = `translate(${gx - 22}px, ${gy - 15}px) scale(${gs})`;
+    // cursor: approach tile, grab, carry, release
+    const app = eio(P(t, 10.55, 10.95));
+    let cx = lerp(1560, src.cx + 6, app), cy = lerp(1000, src.cy + 8, app);
+    if (t >= 11.0) { cx = gx + 6; cy = gy + 8; }
+    if (t >= 12.5) { const r = eo(P(t, 12.55, 13.2)); cx = lerp(dst.cx + 6, dst.cx + 160, r); cy = lerp(dst.cy + 8, dst.cy + 130, r); }
+    const press = (t >= 10.95 && t < 12.5) ? 1 : 0;
+    setCursor(cx, cy, P(t, 10.5, 10.6) * (1 - P(t, 13.4, 13.6)), press * .7);
+  }
+
+  if (sid === 's5') {
+    rev($('s5cap'), t, 14.15, .3);
+    const z = 1.85 + .06 * P(t, 14.0, 17.0);
+    [['s5a', 's5l1', 455, 14.0, -1], ['s5b', 's5l2', 770, 14.5, 1]].forEach(([h, l, y, a, dir]) => {
+      const k = eo(P(t, a, a + .38));
+      const el = $(h); el.style.opacity = k; el.style.top = y + 'px';
+      el.style.transform = `translate(calc(-50% + ${dir * (1 - k) * 120}px),-50%) scale(${z})`;
+      const lab = $(l); lab.style.opacity = k; lab.style.left = (960 - 952 * z / 2 + 4) + 'px'; lab.style.top = (y - 34 * z - 34) + 'px';
+      lab.style.translate = `${dir * (1 - k) * 120}px 0`;
+    });
+    ytCard.forEach((n) => n.classList.toggle('selected', t >= 15.0));
+    clCard.forEach((n) => n.classList.toggle('selected', t >= 15.5));
+  }
+
+  if (sid === 's6') {
+    const b = $('s6btn'); const kin = eback(P(t, 17.0, 17.3));
+    const press = t >= 17.48 && t < 17.62 ? Math.sin(P(t, 17.48, 17.62) * Math.PI) : 0;
+    const out = eio(P(t, 17.92, 18.12));
+    b.style.opacity = P(t, 17.0, 17.12) * (1 - out);
+    b.style.transform = `translate(-50%,-50%) scale(${3.1 * (.8 + .2 * kin) * (1 - .05 * press) * (1 - .15 * out)})`;
+    b.querySelector('button').style.filter = t >= 17.5 && t < 17.9 ? `brightness(${1.25 - .25 * P(t, 17.5, 17.9)})` : '';
+    const m = eio(P(t, 17.05, 17.45));
+    setCursor(lerp(1500, 1080, m), lerp(960, 488, m), P(t, 17.05, 17.15) * (1 - P(t, 17.85, 17.95)), press);
+    ring($('ring6'), 1074, 482, P(t, 17.5, 17.95));
+    const wd = $('s6word'); const kw = eo(P(t, 18.05, 18.4));
+    wd.style.opacity = kw; wd.style.transform = `translateX(-50%) translateY(${(1 - kw) * 20}px)`;
+    drawOn(w6, P(t, 18.1, 18.6)); drawOn(w6b, P(t, 18.25, 18.75));
+    const n = Math.round(URL6.length * P(t, 18.45, 18.95));
+    $('s6urlt').innerHTML = t >= 18.4 ? URL6.slice(0, n) + (n < URL6.length ? '<span class="caret"></span>' : '') : '';
+    rev($('s6sub'), t, 18.95, .3, 10);
+  }
+}
+
+window.DUR = DUR; window.render = render;
+window.ready = (async () => {
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((im) => im.decode().catch(() => {})));
+  render(0); return true;
+})();
+</script>
+</body>
+</html>

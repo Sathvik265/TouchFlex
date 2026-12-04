@@ -1,0 +1,1 @@
+/Users/sathvikkemtur/.cache/uv/archive-v0/giiaqnV-jGSPaDxu/lib/python3.14/site-packages/imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v9.0.2

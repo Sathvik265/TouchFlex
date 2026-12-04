@@ -1,0 +1,1 @@
+My MacBook's Touch Bar now changes with whatever I'm in: Brave, YouTube in a tab, Claude. I lay out each one in a local drag-and-drop editor, and TouchFlex compiles it into MTMR. github.com/Sathvik265/TouchFlex

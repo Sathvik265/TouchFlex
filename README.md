@@ -4,6 +4,11 @@ Context-aware Touch Bar layouts on top of [MTMR](https://github.com/Toxblh/MTMR)
 
 Everything runs locally on `127.0.0.1`. No Python dependencies (stdlib only), no pip, no CDN.
 
+<p align="center">
+  <a href="docs/video/touchflex-demo.mp4"><img src="docs/video/touchflex-demo.jpg" alt="TouchFlex demo video (21 s): click to play" width="100%"></a>
+  <br><sub>▶ Watch the 21-second demo</sub>
+</p>
+
 ![TouchFlex editor](docs/screenshots/editor.png)
 
 <p align="center"><b>One bar per app or site:</b> Brave · YouTube player · Claude usage</p>
