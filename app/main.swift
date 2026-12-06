@@ -16,12 +16,74 @@
 //    before TouchFlex, or your later edits to it) and stops the engine. With a
 //    separate MTMR, only normal MTMR is left running; with the built-in one the
 //    Touch Bar goes back to macOS's own.
+//  * Lid closed (clamshell mode on an external display): the Touch Bar can't be
+//    seen, so TouchFlex suspends: the built-in MTMR bar is unloaded and the
+//    engine stops polling. Opening the lid resumes. Event-driven (IOKit's
+//    clamshell notification), nothing is polled.
 import AppKit
 import ApplicationServices
+import IOKit
 import WebKit
 
 let PORT = Int(ProcessInfo.processInfo.environment["TOUCHFLEX_PORT"] ?? "") ?? 8765  // override only for testing
 let BASE = "http://127.0.0.1:\(PORT)"
+
+/// Reports the MacBook lid opening and closing. Purely event-driven: the power
+/// manager (IOPMrootDomain) sends kIOPMMessageClamshellStateChange when the lid
+/// moves; nothing is polled. Waking from sleep and display changes (the built-in
+/// screen going away) re-read the state too, in case a message was missed.
+final class LidMonitor {
+    /// kIOPMMessageClamshellStateChange = iokit_family_msg(sub_iokit_powermanagement, 0x100)
+    private static let clamshellStateChange: UInt32 = 0xE003_4100
+    private var port: IONotificationPortRef?
+    private var note: io_object_t = 0
+    private var pending: DispatchWorkItem?
+    private(set) var closed = false
+    /// Called on the main thread with the new state (true = lid closed).
+    var onChange: ((Bool) -> Void)?
+
+    /// nil on Macs without a lid (no AppleClamshellState).
+    static func lidClosed() -> Bool? {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return nil }
+        defer { IOObjectRelease(root) }
+        let v = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return v as? Bool
+    }
+
+    static var hasLid: Bool { lidClosed() != nil }
+
+    func start() {
+        guard Self.hasLid, port == nil else { return }
+        closed = Self.lidClosed() ?? false
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0, let p = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        defer { IOObjectRelease(root) }
+        IONotificationPortSetDispatchQueue(p, .main)
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        let kr = IOServiceAddInterestNotification(p, root, kIOGeneralInterest, { refcon, _, type, _ in
+            guard type == LidMonitor.clamshellStateChange, let refcon = refcon else { return }
+            Unmanaged<LidMonitor>.fromOpaque(refcon).takeUnretainedValue().changed()
+        }, me, &note)
+        guard kr == KERN_SUCCESS else { IONotificationPortDestroy(p); NSLog("TouchFlex: lid notifications unavailable (\(kr))"); return }
+        port = p
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(changed), name: NSWorkspace.didWakeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    /// Something happened: re-read the lid state once things settle (a lid move
+    /// also reconfigures the displays), and report it if it changed.
+    @objc private func changed() {
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, let now = Self.lidClosed(), now != self.closed else { return }
+            self.closed = now
+            self.onChange?(now)
+        }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+}
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKDownloadDelegate {
     private var status: NSStatusItem!
@@ -36,6 +98,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     private var builtIn = false
     private var pauseTitle: String { builtIn ? "Pause (show my original layout)" : "Pause (show plain MTMR)" }
     private var quitTitle: String { builtIn ? "Quit TouchFlex" : "Quit TouchFlex (restore plain MTMR)" }
+    // lid closed -> suspended (see LidMonitor)
+    private static let lidSuspendKey = "suspendWhenLidClosed"
+    private let lid = LidMonitor()
+    private var suspended = false
+    private var engineReady = false
+    private var normalState = "Starting…"
+    private let powerQueue = DispatchQueue(label: "touchflex.power")
+    private var lidItem = NSMenuItem(title: "Suspend While Lid Is Closed", action: #selector(toggleLidSuspend(_:)), keyEquivalent: "")
 
     private var info: [String: Any] { Bundle.main.infoDictionary ?? [:] }
     /// Release builds carry their own Python (Contents/Resources/python); dev builds
@@ -60,6 +130,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         #endif
         buildMenu()
         buildKeyMenu()
+        UserDefaults.standard.register(defaults: [Self.lidSuspendKey: true])
+        lid.onChange = { [weak self] _ in self?.updateSuspension() }
+        lid.start()
+        updateSuspension()  // started with the lid already closed
         DispatchQueue.global().async {
             let ok = self.ensureEngine()
             DispatchQueue.main.async {
@@ -68,6 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                     self.openLog(nil)
                     return
                 }
+                self.engineReady = true
+                if self.suspended { self.sendEnginePower() }
                 self.applyProfiles(nil)
                 if UserDefaults.standard.bool(forKey: "openedBefore") == false {
                     UserDefaults.standard.set(true, forKey: "openedBefore")
@@ -116,6 +192,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         pauseItem.title = pauseTitle
         pauseItem.target = self
         menu.addItem(pauseItem)
+        if LidMonitor.hasLid {
+            lidItem.target = self
+            lidItem.state = UserDefaults.standard.bool(forKey: Self.lidSuspendKey) ? .on : .off
+            menu.addItem(lidItem)
+        }
         #if BUILTIN_MTMR
         menu.addItem(.separator())
         if builtIn {
@@ -164,7 +245,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         return i
     }
 
-    private func setState(_ s: String) { stateLine.title = s }
+    private func setState(_ s: String) {
+        normalState = s
+        stateLine.title = suspended ? "Suspended — lid closed (resumes when you open it)" : s
+    }
+
+    // MARK: lid closed -> suspend
+    /// Suspended while the lid is closed (and the setting is on): the built-in
+    /// MTMR bar is emptied (its widgets and scripts stop) and the engine stops
+    /// polling. Only the engine's idle HTTP server keeps running, so the menu
+    /// and editor still work. Called only on lid / setting changes.
+    private func updateSuspension() {
+        let want = lid.closed && UserDefaults.standard.bool(forKey: Self.lidSuspendKey) && !quitting
+        guard want != suspended else { return }
+        suspended = want
+        NSLog("TouchFlex: \(want ? "lid closed, suspending" : "resuming")")
+        #if BUILTIN_MTMR
+        if builtIn { want ? MTMRHost.suspend() : MTMRHost.resume() }
+        #endif
+        sendEnginePower()
+        status.button?.appearsDisabled = want
+        setState(normalState)
+    }
+
+    /// Tell the engine, off the main thread (requests stay in order).
+    private func sendEnginePower() {
+        guard engineReady else { return }  // sent once the engine is up
+        let on = suspended
+        powerQueue.async { _ = self.post("/api/power", ["suspended": on], timeout: 5) }
+    }
+
+    @objc func toggleLidSuspend(_ sender: NSMenuItem) {
+        let on = !UserDefaults.standard.bool(forKey: Self.lidSuspendKey)
+        UserDefaults.standard.set(on, forKey: Self.lidSuspendKey)
+        sender.state = on ? .on : .off
+        updateSuspension()
+    }
 
     // MARK: engine
     private func engineUp() -> Bool {

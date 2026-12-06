@@ -7,7 +7,7 @@ import os
 import threading
 import time
 
-from . import compiler, macos, mtmr, store
+from . import compiler, macos, mtmr, power, store
 from .paths import home_dir
 from .schema import BROWSERS
 
@@ -95,6 +95,13 @@ class Engine:
         pending, pending_count = None, 0
         denied = set()
         while not stop.is_set():
+            if power.is_suspended():
+                # lid closed: no polling at all until TouchFlex.app resumes us
+                self.watch["suspended"] = True
+                power.wait_awake()
+                self.watch["suspended"] = False
+                pending, pending_count = None, 0
+                continue
             try:
                 mt = store.mtime()
                 if mt != cache["mtime"]:

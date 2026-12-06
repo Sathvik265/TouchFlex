@@ -28,9 +28,18 @@ def main():
             w = rl.get(k)
             if isinstance(w, dict):
                 keep[k] = {"used_percentage": w.get("used_percentage"), "resets_at": w.get("resets_at")}
+    try:
+        # every run: when, and whether usage came with it, so TouchFlex can tell
+        # "Claude Code never ran this" from "it ran but sent no plan usage"
+        os.makedirs(home, mode=0o700, exist_ok=True)
+        seen = os.path.join(home, "claude-statusline-seen.json")
+        with open(seen + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"ran_at": time.time(), "rate_limits": bool(keep)}, f)
+        os.replace(seen + ".tmp", seen)
+    except OSError:
+        pass
     if keep:
         try:
-            os.makedirs(home, mode=0o700, exist_ok=True)
             path = os.path.join(home, "claude-usage.json")
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:

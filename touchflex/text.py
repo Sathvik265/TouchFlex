@@ -23,6 +23,7 @@ import os
 import threading
 import time
 
+from . import power
 from .cards import cards_dir
 
 log = logging.getLogger("touchflex")
@@ -125,6 +126,7 @@ class Suggester:
 
     def _loop(self):
         while True:
+            power.wait_awake()  # lid closed: sleep until resumed
             try:
                 if self.slots:
                     self.refresh()

@@ -23,7 +23,7 @@ import re
 import subprocess
 from urllib.parse import parse_qs, urlsplit
 
-from . import cards, compiler, icons, keys, macos, mtmr, palettes, presets, schema, store, tabs
+from . import cards, compiler, icons, keys, macos, mtmr, palettes, power, presets, schema, store, tabs
 from .defaults import MY_PROFILE_ID, builtin_presets, builtin_profile, current_mtmr_profile, default_store
 from .engine import ENGINE, load_state
 from .schema import ValidationError
@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
                     "store": st, "status": mtmr.status(), "state": load_state(),
                     "overrides": ENGINE.overrides, "watch": ENGINE.watch,
                     "lastApply": ENGINE.last_apply, "lastError": ENGINE.last_error,
-                    "widths": preview(st), "layout": layout(st),
+                    "widths": preview(st), "layout": layout(st), "power": power.status(),
                 })
             if path == "/api/palette":
                 return self._json(palette())
@@ -314,6 +314,13 @@ class Handler(BaseHTTPRequestHandler):
                 st = schema.normalize_store(body)
                 items = compiler.compile_items(st)
                 return self._json({"ok": True, "items": len(items)})
+            if path == "/api/power":
+                # TouchFlex.app: suspend while the lid is closed, resume when it opens
+                on = body.get("suspended")
+                if not isinstance(on, bool):
+                    return self._error(HTTPStatus.BAD_REQUEST, "suspended: true or false required")
+                changed = power.set_suspended(on)
+                return self._json(dict(power.status(), changed=changed))
             if path == "/api/apply":
                 res = ENGINE.apply(user=True)
                 return self._json({"ok": True, "result": res})
@@ -640,20 +647,9 @@ def make_server(port=DEFAULT_PORT):
     return srv
 
 
-CLAUDE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_statusline.py")
-
-
-def claude_settings_path():
-    return os.environ.get("TOUCHFLEX_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
-
-
-def _read_claude_settings():
-    try:
-        with open(claude_settings_path(), encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except FileNotFoundError:
-        return {}
+CLAUDE_SCRIPT = cards.CLAUDE_SCRIPT
+claude_settings_path = cards.claude_settings_path
+_read_claude_settings = cards.read_claude_settings
 
 
 def claude_status():
@@ -663,7 +659,7 @@ def claude_status():
         sl = None
     ours = isinstance(sl, dict) and CLAUDE_SCRIPT in str(sl.get("command", ""))
     return {"connected": ours, "otherStatusLine": bool(sl) and not ours, "usage": cards.read_claude_usage(),
-            "settingsPath": claude_settings_path()}
+            "statusLineSeen": cards.read_statusline_seen(), "settingsPath": claude_settings_path()}
 
 
 def claude_connect(disconnect=False):

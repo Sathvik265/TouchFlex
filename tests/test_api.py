@@ -37,6 +37,24 @@ class ApiTest(SandboxTest):
         c.close()
         return r.status, (json.loads(payload) if "json" in ctype and payload else payload), r
 
+    def test_power_suspend_resume(self):
+        from touchflex import power
+        self.addCleanup(power.set_suspended, False)
+        self.assertEqual(self.req("POST", "/api/power", {"suspended": "yes"})[0], 400)
+        code, res, _ = self.req("POST", "/api/power", {"suspended": True})
+        self.assertEqual(code, 200)
+        self.assertTrue(res["suspended"] and res["changed"])
+        self.assertTrue(power.is_suspended())
+        # a background loop blocks while suspended and continues on resume
+        ran = threading.Event()
+        threading.Thread(target=lambda: (power.wait_awake(), ran.set()), daemon=True).start()
+        self.assertFalse(ran.wait(0.3))
+        self.assertFalse(self.req("POST", "/api/power", {"suspended": True})[1]["changed"])
+        self.assertTrue(self.req("GET", "/api/state")[1]["power"]["suspended"])
+        code, res, _ = self.req("POST", "/api/power", {"suspended": False})
+        self.assertFalse(res["suspended"])
+        self.assertTrue(ran.wait(2))
+
     def test_binds_loopback_only(self):
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
 

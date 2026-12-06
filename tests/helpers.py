@@ -19,10 +19,12 @@ class SandboxTest(unittest.TestCase):
         with open(os.path.join(app, "Info.plist"), "wb") as f:
             plistlib.dump({"CFBundleShortVersionString": self.mtmr_version}, f)
         self._env = {k: os.environ.get(k) for k in
-                     ("TOUCHFLEX_HOME", "TOUCHFLEX_MTMR_ITEMS", "TOUCHFLEX_MTMR_APP", "TOUCHFLEX_MTMR_PARSE")}
+                     ("TOUCHFLEX_HOME", "TOUCHFLEX_MTMR_ITEMS", "TOUCHFLEX_MTMR_APP", "TOUCHFLEX_MTMR_PARSE",
+                      "TOUCHFLEX_CLAUDE_SETTINGS")}
         os.environ["TOUCHFLEX_HOME"] = self.home
         os.environ["TOUCHFLEX_MTMR_ITEMS"] = self.items
         os.environ["TOUCHFLEX_MTMR_APP"] = os.path.join(self.tmp, "MTMR.app")
+        os.environ["TOUCHFLEX_CLAUDE_SETTINGS"] = os.path.join(self.tmp, "claude-settings.json")
         # Use MTMR's real parser only if the developer built/pointed at it.
         if not self._env["TOUCHFLEX_MTMR_PARSE"]:
             os.environ["TOUCHFLEX_MTMR_PARSE"] = os.path.join(self.tmp, "no-parser")

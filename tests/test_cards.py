@@ -61,6 +61,22 @@ class StatuslineTest(SandboxTest):
     def test_no_rate_limits_writes_nothing(self):
         self.assertEqual(self.run_script({"model": {"display_name": "Sonnet"}}), "Sonnet")
         self.assertFalse(os.path.exists(cards.usage_file()))
+        self.assertFalse(cards.read_statusline_seen()["rate_limits"])  # but the run is recorded
+
+    def test_card_text_when_connected_without_usage(self):
+        settings = os.environ["TOUCHFLEX_CLAUDE_SETTINGS"]
+        wb(settings, json.dumps({"statusLine": {"type": "command", "command": f'python3 "{cards.CLAUDE_SCRIPT}"'}}).encode())
+        self.assertTrue(cards.claude_connected())
+        self.assertTrue(server.claude_status()["connected"])
+        st = schema.normalize_store({"version": 1, "profiles": [
+            {"id": "c", "name": "C", "matchBundleIds": ["x"], "buttons": [W("claudeUsage", style="bars")]}]})
+        mgr = cards.CardManager()
+        mgr.tick(compiler.card_widgets(st), ["c"], "x", now=1000)
+        self.assertIn("Terminal", rb(cards.usage_text_file("bars", "used")).decode())  # never ran (desktop app only)
+        self.run_script({"model": {"display_name": "Sonnet"}})
+        mgr.tick(compiler.card_widgets(st), ["c"], "x", now=1010)
+        self.assertIn("No plan usage", rb(cards.usage_text_file("bars", "used")).decode())
+        self.assertTrue(mgr.status[next(iter(mgr.status))]["connected"])
 
     def test_expired_window_reads_as_zero(self):
         os.makedirs(self.home, exist_ok=True)
@@ -220,6 +236,7 @@ class AgentTest(SandboxTest):
         self.assertTrue(bars.startswith("🔴 5h") and "🟢 7d" in bars and bars.endswith("(old)"))
         self.assertIn("5%", cards.usage_text(u, "big", "left"))
         self.assertEqual(cards.usage_text(None, "bars", "used"), "")
+        self.assertIn("Terminal", cards.usage_text(None, "bars", "used", connected=True))
 
 
 class BuiltinPresetsTest(SandboxTest):

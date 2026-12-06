@@ -1010,17 +1010,20 @@ function claudeBox() {
     const age = u?.updated ? Math.round((Date.now() / 1000 - u.updated) / 60) : null;
     box.replaceChildren(
       el("p", { class: "hint", text: "Usage comes from Claude Code's status line (5-hour and weekly plan limits, shared with the Claude app). " +
-        "It updates whenever Claude Code refreshes its status line." }),
+        "Only the Claude Code CLI (claude in a terminal) runs status lines, so it updates while you use the CLI. The Claude desktop app doesn't report usage." }),
       el("div", { class: "row" },
         el("span", { class: st.connected ? "pill ok" : "pill warn", text: st.connected ? "Claude Code connected" : st.otherStatusLine ? "Claude Code has its own status line" : "Not connected" }),
         u ? el("span", { class: "pill", text: `last update ${age < 1 ? "just now" : age + " min ago"}` }) : null,
         st.otherStatusLine ? null : el("button", { class: "small", text: st.connected ? "Disconnect" : "Connect Claude Code", onclick: async () => {
           if (!st.connected && !(await confirmDialog("Connect Claude Code?", `TouchFlex will add a statusLine entry to ${st.settingsPath} (a backup is saved next to it). ` +
               "It stores only the 5-hour/weekly percentages and reset times for the Touch Bar.", "Connect"))) return;
-          try { await api("/api/claude/connect", { method: "POST", body: { confirm: true, disconnect: st.connected } }); toast(st.connected ? "Disconnected" : "Connected: usage appears after Claude Code's next reply"); render(); }
+          try { await api("/api/claude/connect", { method: "POST", body: { confirm: true, disconnect: st.connected } }); toast(st.connected ? "Disconnected" : "Connected: usage appears after the next reply in the Claude Code CLI"); render(); }
           catch (e) { toast(e.message, true); }
         } })),
-      ...(st.otherStatusLine ? [el("p", { class: "warnline", text: "Add this to your existing status line script so TouchFlex receives the data: pipe the same JSON into touchflex/claude_statusline.py." })] : []));
+      ...(st.otherStatusLine ? [el("p", { class: "warnline", text: "Add this to your existing status line script so TouchFlex receives the data: pipe the same JSON into touchflex/claude_statusline.py." })] : []),
+      ...(st.connected && !u ? [el("p", { class: "warnline", text: st.statusLineSeen
+        ? "Claude Code ran the status line but sent no plan usage. It only sends usage on Pro, Max and Ultra plans, after the first reply in a session."
+        : "No usage yet: Claude Code hasn't run the status line. Run claude in Terminal and send a message; the Claude desktop app doesn't run status lines." })] : []));
   }).catch(() => box.replaceChildren(el("span", { class: "muted", text: "Could not read Claude Code settings" })));
   return box;
 }

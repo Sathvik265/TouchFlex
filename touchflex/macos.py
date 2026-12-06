@@ -114,6 +114,16 @@ def helper():
         return _helper
 
 
+def stop_helper():
+    """Quit the helper process (frees its memory while suspended). The next
+    call starts it again. Waits for a call in progress (at most its timeout)."""
+    with _helper_lock:
+        h = _helper
+    if h:
+        with h.lock:
+            h._kill()
+
+
 def run_applescript(script, timeout=3.0):
     """Run AppleScript -> (ok, stdout_text, stderr_text). stderr mimics
     osascript ("... (-1743)") so callers can match error numbers."""

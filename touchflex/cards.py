@@ -67,6 +67,45 @@ def usage_file():
     return os.path.join(home_dir(), "claude-usage.json")
 
 
+def statusline_seen_file():
+    return os.path.join(home_dir(), "claude-statusline-seen.json")
+
+
+CLAUDE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_statusline.py")
+
+
+def claude_settings_path():
+    return os.environ.get("TOUCHFLEX_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
+
+
+def read_claude_settings():
+    try:
+        with open(claude_settings_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return {}
+
+
+def claude_connected():
+    """Is TouchFlex's status line script in Claude Code's settings?"""
+    try:
+        sl = read_claude_settings().get("statusLine")
+    except (OSError, ValueError):
+        return False
+    return isinstance(sl, dict) and CLAUDE_SCRIPT in str(sl.get("command", ""))
+
+
+def read_statusline_seen():
+    """-> {"ran_at": epoch, "rate_limits": bool} from the last status line run, or None."""
+    try:
+        with open(statusline_seen_file(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def _osa(script, timeout=3.0):
     from .macos import run_applescript  # persistent helper inside TouchFlex.app, else osascript
     try:
@@ -558,9 +597,18 @@ def _bar(pct, cells=4):
     return BAR_FULL * done + BAR_EMPTY * (cells - done)
 
 
-def usage_text(usage, style, show):
+def waiting_text(seen):
+    """Card text while connected but no usage has arrived. Only the Claude Code
+    CLI runs status lines; the Claude desktop app never does."""
+    if not seen:
+        return "Run claude in Terminal for usage"
+    return "No plan usage from Claude Code yet"
+
+
+def usage_text(usage, style, show, connected=False, seen=None):
     if usage is None:
-        return ""
+        # "" makes the Touch Bar say "Connect Claude Code in TouchFlex"
+        return waiting_text(seen) if connected else ""
     rows = usage_rows(usage, show)
     if not rows:
         return "No usage data yet"
@@ -613,8 +661,10 @@ class CardManager:
                 self.next_at[key] = now + (5 if visible else self.HIDDEN_USAGE_S)
                 style, show = card["style"].split("-")
                 usage = read_claude_usage()
-                self._put(usage_text_file(style, show), usage_text(usage, style, show))
-                self.status[key] = {"connected": usage is not None, "updated": usage and usage["updated"]}
+                connected = usage is not None or claude_connected()
+                seen = None if usage else read_statusline_seen()
+                self._put(usage_text_file(style, show), usage_text(usage, style, show, connected, seen))
+                self.status[key] = {"connected": connected, "updated": usage and usage["updated"]}
                 continue
             self.next_at[key] = now + (1 if visible else self.HIDDEN_PLAYER_S)
             f = np_files(card["source"], card["width"])

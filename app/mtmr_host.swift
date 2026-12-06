@@ -38,10 +38,38 @@ enum MTMRHost {
         guard fd >= 0 else { NSLog("TouchFlex: cannot watch \(path)"); return }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write,
                                                             queue: DispatchQueue(label: "touchflex.items-watch"))
-        src.setEventHandler { DispatchQueue.main.async { TouchBarController.shared.scheduleReload(path: path) } }
+        // while suspended the bar stays empty; resume() loads whatever was written meanwhile
+        src.setEventHandler { DispatchQueue.main.async { if !suspended { TouchBarController.shared.scheduleReload(path: path) } } }
         src.setCancelHandler { close(fd) }
         src.resume()
         watcher = src
+    }
+
+    // MARK: suspend while the lid is closed
+
+    private(set) static var suspended = false
+
+    /// Lid closed: the Touch Bar can't be seen, so unload every item. Script and
+    /// shell items (TouchFlex's cards, tab icons, suggestions) stop their refresh
+    /// loops once released, and the bar is dismissed. Main thread only.
+    static func suspend() {
+        guard started, !suspended else { return }
+        suspended = true
+        TouchBarController.shared.createAndUpdatePreset(newJsonItems: [])
+        // a reload already queued (scheduleReload waits 150 ms, a modal retries after
+        // 500 ms) would put the items back: empty the bar again once those have run
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            if suspended && TouchBarController.shared.touchBarContainsAnyItems() {
+                TouchBarController.shared.createAndUpdatePreset(newJsonItems: [])
+            }
+        }
+    }
+
+    /// Lid open again: reload items.json (including anything written meanwhile).
+    static func resume() {
+        guard started, suspended else { return }
+        suspended = false
+        TouchBarController.shared.reloadStandardConfig()
     }
 
     // MARK: standalone MTMR.app
