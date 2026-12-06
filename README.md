@@ -9,7 +9,7 @@ Everything runs locally on `127.0.0.1`. No Python dependencies (stdlib only), no
   <br><sub>▶ Watch the 21-second demo</sub>
 </p> -->
 
-[![TouchFlex demo](https://img.shields.io/badge/▶-Watch_Demo-blue)](https://github.com/Sathvik265/TouchFlex/blob/main/docs/video/touchflex-demo.mp4)
+[![TouchFlex demo](https://img.shields.io/badge/▶-Watch_Demo-blue)](https://github.com/Sathvik265/TouchFlex/raw/refs/heads/main/docs/video/touchflex-demo.mp4)
 
 ![TouchFlex editor](docs/screenshots/editor.png)
 
