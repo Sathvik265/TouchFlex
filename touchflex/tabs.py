@@ -15,10 +15,14 @@ Favicons: read locally from the browser's own favicon cache (Chromium
   "Favicons" SQLite DB: Brave, Chrome, Edge, Vivaldi, Chromium). Safari keeps
   its cache in a protected container, so Safari tabs get a letter tile.
   No network requests.
-Previews: a screenshot of the front browser window, taken when a tab has been
-  active for ~1.5 s, scaled down and cached per URL. Previews of tabs you have
-  not looked at since TouchFlex started fall back to a large favicon. Needs
-  the Screen Recording permission (opt-in per widget).
+Previews: thumbnails of a tab, cached per URL, taken once a tab has been in
+  front for ~1.5 s. Tabs you have not looked at since fall back to their icon.
+  Two sources:
+    * the TouchFlex Tab Previews browser extension (touchflex/browser_ext/):
+      the browser snapshots its own page, as Safari's own Touch Bar does, and
+      posts it to /api/tab-thumb. No Screen Recording permission;
+    * optionally (param "capture"), a screenshot of the browser window, which
+      needs the Screen Recording permission.
 """
 import hashlib
 import os
@@ -156,44 +160,81 @@ def preview_cache(url):
     return os.path.join(icons.cache_dir("tabpreviews"), _h(url) + ".png")
 
 
+PREVIEW_FRESH_S = 120     # re-snapshot a page you come back to after this long
+
+
+def preview_fresh(url):
+    p = preview_cache(url)
+    try:
+        return time.time() - os.path.getmtime(p) < PREVIEW_FRESH_S
+    except OSError:
+        return False
+
+
 def store_preview(url, screenshot_path):
     """Scale a window screenshot to a Touch Bar thumbnail and cache it."""
     with open(screenshot_path, "rb") as f:
-        raw = f.read()
+        return store_preview_bytes(url, f.read())
+
+
+def store_preview_bytes(url, raw):
+    """Scale an image (PNG/JPEG bytes) to a Touch Bar thumbnail and cache it."""
     # MTMR fits images into 24x24 pt, so a thumbnail is at most 24 pt wide
     data = icons.png_from_bytes(raw, PREVIEW_PT * 2)
     out = preview_cache(url)
-    with open(out + ".src.png", "wb") as f:
-        f.write(data)
-    icons.pad_file(out + ".src.png", out, 24, radius=2)
-    os.remove(out + ".src.png")
+    tmp = f"{out}.{threading.get_ident()}"  # the server and the watcher may both store one
+    try:
+        with open(tmp + ".src.png", "wb") as f:
+            f.write(data)
+        icons.pad_file(tmp + ".src.png", tmp + ".png", 24, radius=2)
+        os.replace(tmp + ".png", out)
+    finally:
+        for leftover in (tmp + ".src.png", tmp + ".png"):
+            if os.path.exists(leftover):
+                os.remove(leftover)
     return out
 
 
 # ------------------------------------------------------------- slots
 
+def _ringed(src):
+    """src with the active-tab ring, cached next to the other icon caches (one
+    file per source image, redrawn only when the source changes)."""
+    out = os.path.join(icons.cache_dir("tabrings"), _h(src) + ".png")
+    try:
+        if os.path.getmtime(out) >= os.path.getmtime(src):
+            return out
+    except OSError:
+        pass
+    tmp = f"{out}.{threading.get_ident()}.png"
+    if icons.ring(src, tmp):
+        os.replace(tmp, out)
+        return out
+    return src
+
+
 def _install(src, dst, active):
-    """Copy (or ring-highlight) src to the slot file if it changed."""
-    tmp = dst + ".new.png"
-    if src and active:
-        if not icons.ring(src, tmp):
-            shutil.copyfile(src, tmp)
-    elif src:
-        shutil.copyfile(src, tmp)
-    else:
+    """Copy (or ring-highlight) src to the slot file if it changed.
+    Nothing is written next to dst unless it changes: TouchFlex's MTMR re-runs
+    the slot buttons whenever their folder changes (see cards.watch_lines)."""
+    if not src:
         if os.path.exists(dst):
             os.remove(dst)
             return True
         return False
-    with open(tmp, "rb") as f:
+    if active:
+        src = _ringed(src)
+    with open(src, "rb") as f:
         new = f.read()
     try:
         with open(dst, "rb") as f:
             if f.read() == new:
-                os.remove(tmp)
                 return False
     except FileNotFoundError:
         pass
+    tmp = dst + ".new.png"
+    with open(tmp, "wb") as f:
+        f.write(new)
     os.replace(tmp, dst)  # atomic: MTMR never reads half a PNG
     return True
 
@@ -258,8 +299,9 @@ def slot_script(bundle_id, n, show_title, chars, hide_while_typing=False):
     the browser for its title and shows it as text with a blank image ("off").
     hide_while_typing: the slot also hides while the agent says you are typing
     (text suggestions take its place; see text.py)."""
-    from .cards import alive_file, ALIVE_SECONDS
+    from .cards import alive_file, watch_lines, ALIVE_SECONDS
     from .text import typing_file
+    watch = watch_lines(slots_file(bundle_id), *((typing_file(),) if hide_while_typing else ()))
     typing = (f'  try\n    if (read (POSIX file "{typing_file()}") as «class utf8») starts with "1" then return ""\n'
               '  end try\n') if hide_while_typing else ""
     kind = BROWSERS[bundle_id]
@@ -268,6 +310,7 @@ def slot_script(bundle_id, n, show_title, chars, hide_while_typing=False):
     shown = (f'  if (length of t) > {chars} then set t to (text 1 thru {chars} of t) & "…"\n'
              '  if t is "" then set t to " "\n') if show_title else '  set t to " "\n'
     return (
+        watch +
         'set ok to false\n'
         'try\n'
         f'  set ok to ((current date) - (modification date of (info for (POSIX file "{alive_file()}")))) < {ALIVE_SECONDS}\n'

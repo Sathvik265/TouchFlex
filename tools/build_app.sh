@@ -52,6 +52,19 @@ if [ $WITH_MTMR = 1 ]; then
     git clone -q --depth 1 --branch "$MTMR_TAG" https://github.com/Toxblh/MTMR.git "$SRC"
   fi
   [ "$(git -C "$SRC" rev-parse HEAD)" = "$MTMR_COMMIT" ] || { echo "MTMR $MTMR_TAG is not commit $MTMR_COMMIT" >&2; exit 1; }
+  # TouchFlex's changes to MTMR (leak, CPU and latency fixes) live in one patch. To change
+  # MTMR: edit build/MTMR-<tag>, then save with  git -C build/MTMR-<tag> diff --binary > app/mtmr-patches/touchflex.patch
+  PATCH="$HERE/app/mtmr-patches/touchflex.patch"
+  CUR="$(git -C "$SRC" diff --binary)"
+  if [ "$CUR" != "$(cat "$PATCH")" ]; then
+    if [ -n "$CUR" ]; then
+      echo "$SRC has edits that are not in app/mtmr-patches/touchflex.patch." >&2
+      echo "Save them:    git -C \"$SRC\" diff --binary > \"$PATCH\"" >&2
+      echo "or drop them: git -C \"$SRC\" checkout -- ." >&2
+      exit 1
+    fi
+    git -C "$SRC" apply "$PATCH"
+  fi
   M="$SRC/MTMR"
   cp "$SRC/LICENSE" "$OUT/Contents/Resources/LICENSES/MTMR-LICENSE.txt"
 fi
@@ -67,7 +80,7 @@ for ARCH in $ARCHS; do
     for f in "$M"/CBridge/*.m "$M"/CBridge/*.c; do
       clang -c -O2 -fobjc-arc -fmodules -target "$T" -isysroot "$SDK" -I"$M/CBridge" "$f" -o "$OBJ/$(basename "$f").o"
     done
-    SWIFT+=("$HERE/app/mtmr_host.swift")
+    SWIFT+=("$HERE/app/mtmr_host.swift" "$HERE/app/mtmr_perf.swift" "$HERE/app/mtmr_scrubber.swift")
     while IFS= read -r f; do SWIFT+=("$f"); done < <(find "$M" -name '*.swift' ! -name AppDelegate.swift | sort)
     EXTRA=(-D BUILTIN_MTMR -import-objc-header "$M/CBridge/TouchBarPrivateApi-Bridging.h" -I "$M/CBridge"
            -F "$SDK/System/Library/PrivateFrameworks"
@@ -215,6 +228,44 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$OUT/Contents/Resources/AppIcon.icns"
 
+# ---- Safari extension: TouchFlex Tab Previews ------------------------------------
+# Tab thumbnails without the Screen Recording permission: the browser snapshots its
+# own page (as Safari's own Touch Bar does) and posts it to TouchFlex on 127.0.0.1.
+# Safari loads web extensions only from an app extension inside an app, so the
+# same JavaScript the Brave/Chrome build uses is wrapped in TouchFlexTabs.appex.
+EXT="$HERE/touchflex/browser_ext"
+APPEX="$OUT/Contents/PlugIns/TouchFlexTabs.appex"
+mkdir -p "$APPEX/Contents/MacOS" "$APPEX/Contents/Resources"
+EXT_SLICES=()
+for ARCH in $ARCHS; do
+  swiftc -O -swift-version 5 -parse-as-library -module-name TouchFlexTabs -target "$ARCH-apple-macos$MIN_OS" -sdk "$SDK" \
+    -Xlinker -e -Xlinker _NSExtensionMain "$EXT/SafariWebExtensionHandler.swift" -o "$CACHE/obj-$ARCH/TouchFlexTabs"
+  EXT_SLICES+=("$CACHE/obj-$ARCH/TouchFlexTabs")
+done
+lipo -create "${EXT_SLICES[@]}" -output "$APPEX/Contents/MacOS/TouchFlexTabs"
+cp "$EXT/background.js" "$APPEX/Contents/Resources/"
+cp "$EXT/manifest.safari.json" "$APPEX/Contents/Resources/manifest.json"
+for s in 48 96 128 256; do
+  sips -z $s $s "$ICONSET/icon_512x512@2x.png" --out "$APPEX/Contents/Resources/icon-$s.png" >/dev/null
+done
+"$PY" - "$APPEX/Contents/Info.plist" "$VERSION" <<'PYPLIST'
+import plistlib, sys
+out, version = sys.argv[1:3]
+with open(out, "wb") as f:
+    plistlib.dump({
+        "CFBundleIdentifier": "local.touchflex.app.tabs",
+        "CFBundleName": "TouchFlex Tab Previews", "CFBundleDisplayName": "TouchFlex Tab Previews",
+        "CFBundleExecutable": "TouchFlexTabs", "CFBundlePackageType": "XPC!",
+        "CFBundleShortVersionString": version, "CFBundleVersion": version,
+        "CFBundleInfoDictionaryVersion": "6.0", "LSMinimumSystemVersion": "12.0",
+        "NSHumanReadableDescription": "Tab thumbnails for the TouchFlex Touch Bar, without Screen Recording.",
+        "NSExtension": {"NSExtensionPointIdentifier": "com.apple.Safari.web-extension",
+                        "NSExtensionPrincipalClass": "SafariWebExtensionHandler"},
+    }, f)
+PYPLIST
+APPEX_ENT="$CACHE/TouchFlexTabs.entitlements"   # app extensions must be sandboxed
+"$PY" -c "import plistlib,sys; plistlib.dump({'com.apple.security.app-sandbox': True}, open(sys.argv[1], 'wb'))" "$APPEX_ENT"
+
 # Sign with a stable identity if there is one (TOUCHFLEX_SIGN_ID, else the first
 # "Apple Development" certificate): macOS ties the Accessibility / Automation
 # permissions to it, so they survive rebuilds. Release builds are always signed
@@ -223,11 +274,18 @@ SIGN_ID="${TOUCHFLEX_SIGN_ID:-}"
 if [ $RELEASE = 0 ] && [ -z "$SIGN_ID" ]; then
   SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')"
 fi
-if [ -n "$SIGN_ID" ] && codesign --force --deep -s "$SIGN_ID" "$OUT" >/dev/null 2>&1; then
+# The extension is signed on its own first (with its sandbox entitlement), then the
+# app around it; --deep would re-sign the extension without the entitlement.
+sign() {  # identity
+  codesign --force -s "$1" --entitlements "$APPEX_ENT" "$APPEX" &&
+  codesign --force -s "$1" "$OUT/Contents/Helpers/touchflex-osa-helper" &&
+  codesign --force -s "$1" "$OUT"
+}
+if [ -n "$SIGN_ID" ] && sign "$SIGN_ID" >/dev/null 2>&1; then
   echo "signed with $SIGN_ID"
 else
-  codesign --force --deep -s - "$OUT" >/dev/null
-  echo "signed ad-hoc (permissions reset on every rebuild)"
+  sign - >/dev/null
+  echo "signed ad-hoc (permissions reset on every rebuild; Safari needs Develop > Allow Unsigned Extensions)"
 fi
 echo "built $OUT ($(lipo -archs "$OUT/Contents/MacOS/TouchFlex"); MTMR built in: $([ $WITH_MTMR = 1 ] && echo "$MTMR_VERSION" || echo no); bundled Python: $([ $RELEASE = 1 ] && echo "$PY_VERSION" || echo no))"
 
@@ -242,5 +300,8 @@ if [ $INSTALL = 1 ]; then
   fi
   rm -rf "$DEST/TouchFlex.app"
   cp -R "$OUT" "$DEST/TouchFlex.app"
+  # let Safari find the installed copy's extension, not the one in dist/
+  pluginkit -r "$APPEX" 2>/dev/null || true
+  pluginkit -a "$DEST/TouchFlex.app/Contents/PlugIns/TouchFlexTabs.appex" 2>/dev/null || true
   echo "installed $DEST/TouchFlex.app"
 fi

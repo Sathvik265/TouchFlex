@@ -117,6 +117,39 @@ class TabAssetsTest(SandboxTest):
         tabs.update_slots("com.brave.Browser", 1, tab_list[:1], {"icon"}, 4, sources)
         self.assertFalse(os.path.exists(p2))
 
+    def test_file_driven_scripts_name_their_files(self):
+        """Every generated script that reads agent files lists them in
+        "-- touchflex-watch" lines (TouchFlex's MTMR then runs it on change),
+        and the agent replaces those files atomically."""
+        from touchflex import cards
+        st = profile_with([("tabIcons", {"maxTabs": 2, "swapWhileTyping": True}), ("tabPreviews", {"maxTabs": 2})])
+        scripts = [it["source"]["inline"] for it in compiler.compile_items(st)
+                   if it.get("type") == "appleScriptTitledButton"]
+        scripts += [it["source"]["inline"] for it in cards.np_items("spotify", 300, "left", {}, None, None, None)]
+        scripts.append(cards.usage_item("bars", "used", 200, "left", "")["source"]["inline"])
+        self.assertTrue(scripts)
+        for src in scripts:
+            watched = [l[len("-- touchflex-watch "):] for l in src.split("\n") if l.startswith("-- touchflex-watch ")]
+            self.assertIn(cards.started_file(), watched)
+            for path in re.findall(r'POSIX file "([^"]+)"|tfRead\("([^"]+)"\)', src):
+                p = path[0] or path[1]
+                if p != cards.alive_file():  # time-based: the 15 s heartbeat and agent-started cover it
+                    self.assertIn(os.path.dirname(p), {os.path.dirname(w) for w in watched}, p)
+        # an unchanged update writes nothing into the slot folder (no directory event)
+        if DARWIN:
+            url = "https://a.example/"
+            tl = [(url, "A"), ("https://b.example/", "B")]
+            tabs.update_slots("com.brave.Browser", 1, tl, {"icon"}, 2, {})
+            d = tabs.tabs_dir("com.brave.Browser")
+            before = (os.stat(d).st_mtime_ns, sorted(os.listdir(d)))
+            self.assertEqual(tabs.update_slots("com.brave.Browser", 1, tl, {"icon"}, 2, {}), 0)
+            self.assertEqual((os.stat(d).st_mtime_ns, sorted(os.listdir(d))), before)
+        # agent start replaces the signal file (a directory event), a running agent only touches agent.alive
+        cards.touch_alive()
+        first = os.stat(cards.started_file()).st_ino
+        cards.touch_alive()
+        self.assertEqual(os.stat(cards.started_file()).st_ino, first)
+
     def test_preview_uses_capture_then_falls_back_to_icon(self):
         shot = os.path.join(self.tmp, "shot.png")
         wb(shot, base64.b64decode(icons.render_sf("photo", 28, "#3399ff")))

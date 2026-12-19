@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "TouchFlex Tab Previews",
+  "version": "1.0",
+  "description": "Sends a small thumbnail of the tab you are looking at to TouchFlex (on this Mac only), for the Touch Bar's tab previews. No Screen Recording permission needed.",
+  "background": { "scripts": ["background.js"], "persistent": false },
+  "permissions": ["tabs"],
+  "host_permissions": ["<all_urls>"],
+  "icons": { "48": "icon-48.png", "96": "icon-96.png", "128": "icon-128.png", "256": "icon-256.png" }
+}

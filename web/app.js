@@ -879,7 +879,7 @@ const QUICK_ACTIONS = [
 ];
 // MTMR runs actions only on items built on its button class (mirrors schema.supports_long_press)
 const NO_ACTION_RAW = new Set(["volume", "brightness", "dock", "upnext", "group", "swipe", "codexToday", "codexQuota"]);
-const NO_ACTION_WIDGETS = new Set(["dock", "upnext", "textSuggest"]);
+const NO_ACTION_WIDGETS = new Set(["dock", "upnext", "textSuggest", "timeline", "photoSlider"]);
 const OWN_LONG_PRESS = { music: "next track", pomodoro: "start/stop the break" };
 function longPressControls(b, upd) {
   const t = b.type === "widget" ? b.widget : b.item?.type;
@@ -999,10 +999,11 @@ function iconControls(b, p, upd) {
 }
 const PARAM_LABELS = { source: "Player", control: "Button", showArtwork: "Artwork", showTime: "Time", tap: "On tap", style: "Style", show: "Show",
   maxTabs: "Max tabs", showTitles: "Show titles", titleChars: "Title length", refreshInterval: "Refresh (s)",
-  capture: "Live thumbnails", showNumber: "Show number (2/3)", slots: "Suggestions", formatTemplate: "Format", timeZone: "Time zone", locale: "Locale", disableMarquee: "No scrolling title",
+  capture: "Screen Recording fallback", showNumber: "Show number (2/3)", slots: "Suggestions", formatTemplate: "Format", timeZone: "Time zone", locale: "Locale", disableMarquee: "No scrolling title",
   flip: "Flip up/down", units: "Units", autoResize: "Auto width", filter: "App filter (regex)", api_key: "API key", icon_type: "Icons",
   from: "From", to: "To", full: "Full rate", workTime: "Work (s)", restTime: "Break (s)", maxToShow: "Events shown",
-  swapWhileTyping: "Suggestions while typing", suggestSlots: "Suggestion slots", typingIdle: "Stop after idle (s)" };
+  swapWhileTyping: "Suggestions while typing", suggestSlots: "Suggestion slots", typingIdle: "Stop after idle (s)",
+  keys: "Arrow keys", stepWidth: "Points per photo" };
 function claudeBox() {
   const box = el("div", { class: "full claude-box" }, el("span", { class: "muted", text: "Checking Claude Code…" }));
   api("/api/claude").then((st) => {
@@ -1056,14 +1057,34 @@ function widgetParamControls(b, upd) {
     out.push(...field(PARAM_LABELS[k] || k, ctl));
   }
   if (b.widget === "tabPreviews") {
-    const st = TB.sys.screenCapture;
-    out.push(el("p", { class: "hint full", text: "Thumbnails are screenshots of the browser window, taken when a tab has been in front for ~1.5 s and cached per page. " +
-      "Turn on capture to use them; tabs you have not looked at yet show their icon. Needs the macOS Screen Recording permission." }),
-      el("div", { class: "full row" }, el("span", { class: st ? "pill ok" : "pill warn", text: st ? "Screen Recording allowed" : st === false ? "Screen Recording not allowed" : "Screen Recording: unknown" }),
-        st ? null : el("button", { class: "small", text: "Ask for permission", onclick: async () => {
-          try { const r = await api("/api/screen-capture", { method: "POST", body: {} }); TB.sys.screenCapture = r.allowed;
-            toast(r.allowed ? "Screen Recording allowed" : "Approve TouchFlex's process in System Settings → Privacy & Security → Screen Recording, then restart TouchFlex"); render(); }
-          catch (e) { toast(e.message, true); } } })));
+    const ext = (S.watch || {}).extension || {};
+    const seen = (t) => (t ? `sent a thumbnail ${Math.max(0, Math.round(Date.now() / 1000 - t))} s ago` : "not heard from yet");
+    const setup = async (browser) => {
+      try {
+        const r = await api("/api/browser-extension", { method: "POST", body: { browser, reveal: true } });
+        toast(browser === "safari"
+          ? (r.installed ? "In Safari: Settings → Extensions → tick TouchFlex Tab Previews, then allow it on all websites"
+                         : "Safari can't see the extension yet: open TouchFlex from /Applications once, then try again")
+          : "Folder shown in Finder. In Brave or Chrome: open the Extensions page (brave://extensions), turn on Developer mode, Load unpacked → pick that folder");
+      } catch (e) { toast(e.message, true); }
+    };
+    out.push(el("p", { class: "hint full", text: "Thumbnails come from the TouchFlex Tab Previews browser extension: the browser snapshots the tab you're on, " +
+      "like Safari's own Touch Bar does, so no Screen Recording permission is needed. It sends one small picture after a tab has been in front for 1.5 s, " +
+      "only to TouchFlex on this Mac, never from private windows. Tabs you haven't looked at yet show their icon." }),
+      el("div", { class: "full row" },
+        el("span", { class: ext.safari ? "pill ok" : "pill", text: `Safari extension: ${seen(ext.safari)}` }),
+        el("button", { class: "small", text: "Set up in Safari", onclick: () => setup("safari") }),
+        el("span", { class: ext.chromium ? "pill ok" : "pill", text: `Brave/Chrome extension: ${seen(ext.chromium)}` }),
+        el("button", { class: "small", text: "Set up in Brave/Chrome", onclick: () => setup("chromium") })));
+    if ((b.params || {}).capture) {
+      const st = TB.sys.screenCapture;
+      out.push(el("p", { class: "hint full", text: "Screen Recording fallback is on: for browsers without the extension, TouchFlex also screenshots the browser window. Not needed with the extension." }),
+        el("div", { class: "full row" }, el("span", { class: st ? "pill ok" : "pill warn", text: st ? "Screen Recording allowed" : st === false ? "Screen Recording not allowed" : "Screen Recording: unknown" }),
+          st ? null : el("button", { class: "small", text: "Ask for permission", onclick: async () => {
+            try { const r = await api("/api/screen-capture", { method: "POST", body: {} }); TB.sys.screenCapture = r.allowed;
+              toast(r.allowed ? "Screen Recording allowed" : "Approve TouchFlex's process in System Settings → Privacy & Security → Screen Recording, then restart TouchFlex"); render(); }
+            catch (e) { toast(e.message, true); } } })));
+    }
   }
   if (b.widget === "tabIcons" || b.widget === "tabPreviews") {
     const w = S.watch || {};
@@ -1101,6 +1122,14 @@ function widgetParamControls(b, upd) {
       ? "YouTube: turn on the browser's \u201cAllow JavaScript from Apple Events\u201d (Brave/Chrome: View \u203a Developer; Safari: Settings \u203a Advanced \u203a Show features for web developers, then Develop menu). The first tap asks to let MTMR control the browser."
       : src === "spotify" ? "Uses Spotify's AppleScript; artwork comes from Spotify's image server. Spotify's AppleScript can't tell whether a song is liked, so the heart sends Spotify's own \u2325\u21e7B shortcut."
       : "Uses Apple Music's AppleScript; artwork and the heart (favourite) come from Music itself." }));
+  }
+  if (b.widget === "timeline" || b.widget === "photoSlider") {
+    if (S.status && !S.status.mtmrBuiltIn) out.push(el("p", { class: "warnline full", text: b.widget === "timeline"
+      ? "This slider is drawn by TouchFlex.app's built-in MTMR. With a separate MTMR app it shows a \u201c1:23 / 4:56\u201d timer instead."
+      : "This slider is drawn by TouchFlex.app's built-in MTMR; a separate MTMR app doesn't show it." }));
+    out.push(el("p", { class: "hint full", text: b.widget === "timeline"
+      ? "Drag along the bar to seek; it follows the playing video and hides while nothing is open. Auto picks the player from the apps this profile is for: QuickTime Player, TV, VLC, Music, Spotify, or the video in a browser's front tab (YouTube, Vimeo\u2026; needs the browser's \u201cAllow JavaScript from Apple Events\u201d, in Brave/Chrome under View \u203a Developer). Netflix is left out: it breaks when seeked this way."
+      : "Drag along the slider to step through photos: each notch sends one arrow key to the app in front, with a haptic tick. Left/right steps through Photos (grid or full view) and Quick Look; use up/down for Preview's sidebar." }));
   }
   if (b.widget === "weather") out.push(el("p", { class: "hint full", text: "MTMR ships a shared OpenWeatherMap key; add your own api_key if it is rate-limited." }));
   if (["weather", "yandexWeather", "currency"].includes(b.widget)) out.push(el("p", { class: "warnline full", text: "This widget makes network requests from MTMR." }));
@@ -1160,6 +1189,7 @@ const WIDGET_LOOK = {
   cpu: ["icon", "border"], music: ["color", "border"], dnd: ["color", "border"], darkMode: ["color", "border"],
   nightShift: ["color", "border"], inputsource: ["color", "border"],
   nowPlaying: ["color"], tabIcons: ["color"], tabPreviews: ["color"], claudeUsage: ["color"], textSuggest: ["color"],
+  timeline: ["color"], photoSlider: ["color"],
   player: ["color", "iconStyle", "bordered"], presetToggle: ["icon", "color", "bordered"],
 };
 const LOOK_WHY = { time: "its text is the time", battery: "its text is the charge", network: "its text is the speed",

@@ -52,6 +52,7 @@ class Engine:
         self.cards = CardManager()
         self._active_tab = {}   # bid -> (url, since)
         self._screen_checked = 0.0
+        self._wants_previews = None  # (profiles.json mtime, bool)
 
     # ---- apply -----------------------------------------------------------
     def compiled_bytes(self, st=None, overrides=None, warnings=None):
@@ -201,6 +202,17 @@ class Engine:
         except Exception as e:
             log.warning("text suggestions update failed: %s", e)
 
+    def wants_previews(self):
+        """True if a tab-preview widget is on any enabled profile and the Mac is
+        awake: the browser extension sends thumbnails only then."""
+        if power.is_suspended():
+            return False
+        mt = (home_dir(), store.mtime())
+        if self._wants_previews is None or self._wants_previews[0] != mt:
+            tw = compiler.tab_widgets(store.load())
+            self._wants_previews = (mt, any("preview" in w["kinds"] for w in tw.values()))
+        return self._wants_previews[1]
+
     def _tabs_update(self, bid, active, tab_list, cfg, url):
         """Refresh the per-slot favicon/preview files MTMR reads, and take a
         preview screenshot once a tab has been active for ~1.5 s."""
@@ -218,9 +230,7 @@ class Engine:
             if not prev or prev[0] != url:
                 self._active_tab[bid] = (url, now)
                 return
-            cached = tabs.preview_cache(url)
-            fresh = os.path.exists(cached) and now - os.path.getmtime(cached) < 120
-            if fresh or now - prev[1] < 1.5:
+            if tabs.preview_fresh(url) or now - prev[1] < 1.5:
                 return
             if now - self._screen_checked > 60 or self.watch["screenCapture"] is None:
                 self.watch["screenCapture"] = macos.screen_capture_allowed()

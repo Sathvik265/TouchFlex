@@ -65,7 +65,7 @@ WIDGET_LOOK = {
     # TouchFlex's own widgets
     "nowPlaying": {"color"}, "tabIcons": {"color"}, "tabPreviews": {"color"}, "claudeUsage": {"color"},
     "player": {"color", "iconStyle", "bordered"}, "presetToggle": {"icon", "color", "bordered"},
-    "textSuggest": {"color"},
+    "textSuggest": {"color"}, "timeline": {"color"}, "photoSlider": {"color"},
 }
 # raw MTMR item types (from presets / your own items.json) whose background and
 # border can be set (button-class items not repainting them)
@@ -79,7 +79,7 @@ BORDER_MODES = ("default", "on", "off")
 # MTMR runs tap/long-press actions only on items built on its button class;
 # these are not (sliders, scrubbers, popovers, gestures), so no long press.
 NO_ACTION_RAW_TYPES = {"volume", "brightness", "dock", "upnext", "group", "swipe", "codexToday", "codexQuota"}
-NO_ACTION_WIDGETS = {"dock", "upnext", "textSuggest"}  # suggestions: tap = accept
+NO_ACTION_WIDGETS = {"dock", "upnext", "textSuggest", "timeline", "photoSlider"}  # suggestions: tap = accept; sliders: drag
 # TouchFlex widgets that behave like buttons (a key or a toggle)
 BUTTON_LIKE_WIDGETS = {"escape", "exitTouchbar", "sleep", "displaySleep", "delete", "dnd", "darkMode", "nightShift", "player",
                        "presetToggle"}
@@ -115,7 +115,12 @@ WIDGETS = {
     "claudeUsage": "Claude usage (5-hour / 7-day limits)",
     "presetToggle": "preset toggle (switch this app's Touch Bar presets: 1 → 2 → 3 → 1)",
     "textSuggest": "text suggestions (QuickType-style corrections and completions; needs Accessibility)",
+    "timeline": "video timeline (drag to seek: QuickTime, TV, VLC, Music, Spotify, YouTube and other web video)",
+    "photoSlider": "photo slider (drag to step through photos in Photos, Preview, Quick Look)",
 }
+# drawn by TouchFlex's built-in MTMR (app/mtmr_scrubber.swift); see scrubbers.py
+SCRUBBER_WIDGETS = ("timeline", "photoSlider")
+TIMELINE_SOURCES = ("auto", "quicktime", "tv", "music", "spotify", "vlc", "browser")
 TAB_WIDGETS = ("tabIcons", "tabPreviews")
 CARD_WIDGETS = ("nowPlaying", "player", "claudeUsage")
 PLAYER_SOURCES = ("spotify", "music", "youtube")
@@ -149,6 +154,8 @@ WIDGET_PARAMS = {
     "claudeUsage": {"style": ("enum", ("bars", "big")), "show": ("enum", ("used", "left"))},
     "presetToggle": {"showNumber": ("bool",)},
     "textSuggest": {"slots": ("num", 1, 5), "refreshInterval": ("num", 0.2, 2)},
+    "timeline": {"source": ("enum", TIMELINE_SOURCES), "showTime": ("bool",), "refreshInterval": ("num", 0.25, 5)},
+    "photoSlider": {"keys": ("enum", ("leftRight", "upDown")), "stepWidth": ("num", 8, 80)},
 }
 WIDGET_PARAM_DEFAULTS = {
     "time": {"formatTemplate": "HH:mm"}, "network": {"units": "dynamic"},
@@ -160,6 +167,8 @@ WIDGET_PARAM_DEFAULTS = {
     "claudeUsage": {"style": "bars", "show": "used"},
     "presetToggle": {"showNumber": False},
     "textSuggest": {"slots": 3, "refreshInterval": 0.5},
+    "timeline": {"source": "auto", "showTime": True, "refreshInterval": 1},
+    "photoSlider": {"keys": "leftRight", "stepWidth": 22},
 }
 # Browsers whose active-tab URL can be read via AppleScript (verified in the
 # apps' scripting dictionaries: Chromium "active tab"/"URL", Safari

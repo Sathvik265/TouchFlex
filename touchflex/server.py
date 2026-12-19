@@ -7,7 +7,9 @@ Security model:
   * every state-changing request must be JSON and carry `X-TouchFlex: 1`;
     a foreign web page cannot add that header without a CORS preflight, and
     no CORS headers are ever sent, so cross-site requests fail;
-  * an Origin header, if present, must be this server's origin;
+  * an Origin header, if present, must be this server's origin; the one
+    exception is /api/tab-thumb, which also takes the TouchFlex Tab Previews
+    browser extension's origin (and only that endpoint answers CORS for it);
   * strict CSP, no inline script, no external resources;
   * all profile data goes through schema.normalize_store.
 """
@@ -17,6 +19,7 @@ import logging
 import mimetypes
 import os
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import re
@@ -26,12 +29,15 @@ from urllib.parse import parse_qs, urlsplit
 from . import cards, compiler, icons, keys, macos, mtmr, palettes, power, presets, schema, store, tabs
 from .defaults import MY_PROFILE_ID, builtin_presets, builtin_profile, current_mtmr_profile, default_store
 from .engine import ENGINE, load_state
+from .paths import home_dir
 from .schema import ValidationError
 
 log = logging.getLogger("touchflex")
 
 DEFAULT_PORT = 8765
 MAX_BODY = 4 * 1024 * 1024
+# fixed by the "key" in touchflex/browser_ext/manifest.chromium.json
+EXTENSION_CHROMIUM_ID = "gfpgkdbejgmhmhagdkojkmlppeakmfgj"
 WEB_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -56,6 +62,46 @@ def palette():
         "apps": palettes.apps(),
         "toggleIcon": compiler.toggle_icon_b64(),
     }
+
+
+SAFARI_EXTENSION_ID = "local.touchflex.app.tabs"
+
+
+def browser_extension(browser, reveal=False):
+    """Set-up help for the TouchFlex Tab Previews extension.
+    chromium: copy it to ~/.touchflex/browser-extension/chromium (a stable folder
+    for "Load unpacked") and optionally show it in Finder.
+    safari: whether Safari can see it (it ships inside TouchFlex.app)."""
+    src = os.path.join(os.path.dirname(os.path.abspath(tabs.__file__)), "browser_ext")
+    if browser == "chromium":
+        dst = os.path.join(home_dir(), "browser-extension", "chromium")
+        os.makedirs(dst, exist_ok=True)
+        for name, out in (("manifest.chromium.json", "manifest.json"), ("background.js", "background.js")):
+            with open(os.path.join(src, name), "rb") as f:
+                data = f.read()
+            target = os.path.join(dst, out)
+            try:
+                with open(target, "rb") as f:
+                    same = f.read() == data
+            except OSError:
+                same = False
+            if not same:
+                with open(target + ".tmp", "wb") as f:
+                    f.write(data)
+                os.replace(target + ".tmp", target)
+        if reveal:
+            subprocess.run(["/usr/bin/open", "-R", os.path.join(dst, "manifest.json")], timeout=10)
+        return {"folder": dst}
+    if browser == "safari":
+        try:
+            out = subprocess.run(["/usr/bin/pluginkit", "-m", "-A", "-i", SAFARI_EXTENSION_ID],
+                                 capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+        if reveal:
+            subprocess.run(["/usr/bin/open", "-b", "com.apple.Safari"], timeout=10)
+        return {"installed": SAFARI_EXTENSION_ID in out}
+    raise ValidationError(["browser: chromium or safari"])
 
 
 def preview(st, bundle_id=None):
@@ -135,6 +181,59 @@ class Handler(BaseHTTPRequestHandler):
 
     def _host_ok(self):
         return self.headers.get("Host", "") in self._allowed_hosts()
+
+    def _extension_origin(self):
+        """The TouchFlex Tab Previews extension's Origin, or None."""
+        origin = self.headers.get("Origin", "")
+        if origin == "chrome-extension://" + EXTENSION_CHROMIUM_ID or re.fullmatch(
+                r"safari-web-extension://[0-9A-Fa-f-]{36}", origin):
+            return origin
+        return None
+
+    def do_OPTIONS(self):
+        # CORS preflight, answered only for the browser extension's thumbnail endpoint
+        origin = self._extension_origin()
+        if not self._host_ok() or urlsplit(self.path).path != "/api/tab-thumb" or not origin:
+            return self._error(HTTPStatus.FORBIDDEN, "no CORS here")
+        self._send(HTTPStatus.NO_CONTENT, extra={
+            "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST",
+            "Access-Control-Allow-Headers": "Content-Type, X-TouchFlex", "Access-Control-Max-Age": "86400",
+            "Vary": "Origin"})
+
+    def _tab_thumb(self):
+        """POST from the browser extension: {url} asks whether a thumbnail is
+        wanted, {url, image: base64 JPEG/PNG} stores one."""
+        origin = self._extension_origin()
+        if self.headers.get("Origin") and not origin:
+            return self._error(HTTPStatus.FORBIDDEN, "wrong Origin")
+        ctype = self.headers.get("Content-Type", "").split(";")[0].strip()
+        if self.headers.get("X-TouchFlex") != "1" or ctype != "application/json":
+            return self._error(HTTPStatus.FORBIDDEN, "missing X-TouchFlex header or not JSON")
+        cors = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if origin else None
+        try:
+            body = self._body()
+        except (ValueError, UnicodeDecodeError) as e:
+            return self._error(HTTPStatus.BAD_REQUEST, f"invalid JSON body: {e}")
+        url = body.get("url") if isinstance(body, dict) else None
+        if not isinstance(url, str) or len(url) > 4096 or not url.startswith(("http://", "https://")):
+            return self._error(HTTPStatus.BAD_REQUEST, "url: http(s) URL required")
+        want = ENGINE.wants_previews()
+        img = body.get("image")
+        if img is None or not want:
+            return self._json({"want": want, "fresh": tabs.preview_fresh(url)}, extra=cors)
+        try:
+            raw = base64.b64decode(img, validate=True) if isinstance(img, str) else b""
+        except ValueError:
+            raw = b""
+        if not (raw.startswith(b"\xff\xd8\xff") or raw.startswith(b"\x89PNG\r\n\x1a\n")) or len(raw) > 1024 * 1024:
+            return self._error(HTTPStatus.BAD_REQUEST, "image: base64 JPEG or PNG under 1 MB required")
+        try:
+            tabs.store_preview_bytes(url, raw)
+        except icons.IconError as e:
+            return self._error(HTTPStatus.BAD_REQUEST, str(e))
+        browser = "safari" if (origin or "").startswith("safari") else "chromium"
+        ENGINE.watch.setdefault("extension", {})[browser] = time.time()
+        return self._json({"want": True, "fresh": True}, extra=cors)
 
     def _mutation_ok(self):
         if self.headers.get("X-TouchFlex") != "1":
@@ -260,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
     def _mutate(self):
         if not self._host_ok():
             return self._error(HTTPStatus.FORBIDDEN, "bad Host header")
+        if urlsplit(self.path).path == "/api/tab-thumb" and self.command == "POST":
+            return self._tab_thumb()
         if not self._mutation_ok():
             return self._error(HTTPStatus.FORBIDDEN, "missing X-TouchFlex header, wrong Origin or not JSON")
         path = urlsplit(self.path).path
@@ -346,6 +447,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"store": st, "widths": preview(st), "layout": layout(st)})
             if path == "/api/apps/customize":
                 return self._customize_app(body)
+            if path == "/api/browser-extension":
+                return self._json(browser_extension(body.get("browser"), body.get("reveal") is True))
             if path == "/api/screen-capture":
                 ok = macos.screen_capture_allowed(request=True)
                 ENGINE.watch["screenCapture"] = ok

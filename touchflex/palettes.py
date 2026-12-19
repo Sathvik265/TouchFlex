@@ -102,10 +102,17 @@ def player(source, accent):
 
 
 VOLUME_SLIDER = ["Volume slider", {"type": "volume", "label": "", "align": "right", "width": 160}]
+
+
+def timeline(source="auto", label="Video timeline (drag to seek)"):
+    return wid(label, "timeline", 320, source=source, showTime=True)
+
+
+PHOTO_SLIDER = wid("Photo slider (drag through photos)", "photoSlider", 220, keys="leftRight", stepWidth=22)
 BRIGHTNESS_SLIDER = ["Brightness slider", {"type": "brightness", "label": "", "align": "right", "width": 140}]
 
 
-def categories():
+def _base_categories():
     return {
         "Navigation": [
             kc("Back", "cmd+[", "chevron.left"), kc("Forward", "cmd+]", "chevron.right"),
@@ -183,6 +190,7 @@ def categories():
             kc("Fullscreen (f)", "f", "arrow.up.left.and.arrow.down.right"),
             kc("Full screen (⌃⌘F)", "ctrl+cmd+f", "arrow.up.left.and.arrow.down.right"),
             *player("spotify", "#1db954")[:2], *player("music", "#e0283f")[:2], *player("youtube", "#cc0000")[:2],
+            timeline(), PHOTO_SLIDER,
         ],
         "Volume": [
             VOLUME_SLIDER, BRIGHTNESS_SLIDER,
@@ -235,7 +243,7 @@ def copy_url(bid, kind):
                "link.badge.plus", 56)
 
 
-def apps():
+def _base_apps():
     """{app name: {"bundleIds": [...], "items": [[label, button], ...]}}"""
     chromium_tabs = [kc("Previous tab", "cmd+option+left", "arrow.left.square"), kc("Next tab", "cmd+option+right", "arrow.right.square"),
                      kc("History", "cmd+y", "clock.arrow.circlepath"), kc("Downloads", "cmd+shift+j", "arrow.down.circle"),
@@ -297,7 +305,7 @@ def apps():
             kc("Mute", "m", "speaker.slash.fill"), kc("Fullscreen", "f", "arrow.up.left.and.arrow.down.right"),
             txt("Skip intro", "s", "Skip", 56), VOLUME_SLIDER]},
         "YouTube (web)": {"bundleIds": [], "items": [
-            *player("youtube", "#cc0000"),
+            *player("youtube", "#cc0000"), timeline("browser"),
             kc("Play / pause (k)", "k", "playpause.fill", 56), kc("Back 10 s (j)", "j", "gobackward.10", 50),
             kc("Forward 10 s (l)", "l", "goforward.10", 50), kc("Next video", "shift+n", "forward.end.fill"),
             kc("Previous video", "shift+p", "backward.end.fill"), kc("Mute (m)", "m", "speaker.slash.fill"),
@@ -305,12 +313,14 @@ def apps():
             kc("Theater mode (t)", "t", "rectangle.expand.vertical"), kc("Mini player (i)", "i", "pip"),
             txt("Faster (>)", "shift+.", "»"), txt("Slower (<)", "shift+,", "«"), VOLUME_SLIDER]},
         "Spotify": {"bundleIds": ["com.spotify.client"], "items": [
-            *player("spotify", "#1db954"), kc("Search", "cmd+k", "magnifyingglass"),
+            *player("spotify", "#1db954"), timeline("spotify", "Song timeline (drag to seek)"), kc("Search", "cmd+k", "magnifyingglass"),
             kc("Shuffle", "option+s", "shuffle"), kc("Repeat", "option+r", "repeat"), md("Mute", "mute", "speaker.slash.fill"),
             VOLUME_SLIDER]},
         "Apple Music": {"bundleIds": ["com.apple.Music"], "items": [
-            *player("music", "#e0283f"), md("Mute", "mute", "speaker.slash.fill"), VOLUME_SLIDER]},
+            *player("music", "#e0283f"), timeline("music", "Song timeline (drag to seek)"), md("Mute", "mute", "speaker.slash.fill"),
+            VOLUME_SLIDER]},
         "VLC": {"bundleIds": ["org.videolan.vlc"], "items": [
+            timeline("vlc"),
             osa("Previous", 'tell application id "org.videolan.vlc" to previous', "backward.end.fill"),
             osa("Back 10 s", 'tell application id "org.videolan.vlc" to step backward', "gobackward.10"),
             osa("Play / pause", 'tell application id "org.videolan.vlc" to play', "playpause.fill", 56),
@@ -366,6 +376,7 @@ def apps():
             kc("Move block down", "cmd+shift+down", "arrow.down.square"), kc("Dark mode", "cmd+shift+l", "circle.lefthalf.filled"),
             kc("New window", "cmd+shift+n", "macwindow.badge.plus"), VOLUME_SLIDER]},
         "Photos": {"bundleIds": ["com.apple.Photos"], "items": [
+            PHOTO_SLIDER,
             live("Selected photos (live)", PHOTOS_SELECTED, 90, 2),
             kc("Years", "cmd+1", "calendar"), kc("Months", "cmd+2", "calendar.badge.clock"), kc("All photos", "cmd+3", "photo.on.rectangle"),
             kc("Back (stop viewing)", "cmd+up", "chevron.left"), kc("Previous photo", "left", "arrowtriangle.left.fill"),
@@ -395,3 +406,23 @@ def apps():
             kc("Back", "cmd+[", "chevron.left"), kc("Forward", "cmd+]", "chevron.right"),
             kc("Keyboard shortcuts", "cmd+/", "keyboard"), VOLUME_SLIDER]},
     }
+
+
+def categories():
+    from . import palettes_more
+    out = _base_categories()
+    out.update(palettes_more.categories())
+    return out
+
+
+def apps():
+    """{app name: {"bundleIds": [...], "items": [[label, button], ...]}}: the palettes
+    above plus Apple's other apps (palettes_more), with Finder and Safari extended by
+    the rest of Apple's Touch Bar controls for them."""
+    from . import palettes_more
+    out = _base_apps()
+    out["Finder"]["items"] = out["Finder"]["items"][:-1] + palettes_more.finder_extras() + out["Finder"]["items"][-1:]
+    out["Safari"]["items"] = out["Safari"]["items"] + palettes_more.safari_extras()
+    for name, pal in palettes_more.apps().items():
+        out.setdefault(name, pal)
+    return out

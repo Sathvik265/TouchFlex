@@ -259,6 +259,7 @@ def default_store(include_mine=True):
             "matchBundleIds": ["com.colliderli.iina", "com.apple.TV", "com.apple.QuickTimePlayerX"],
             "matchUrlPatterns": [],
             "buttons": [esc()] + media_core() + [
+                _w("timeline", source="auto", width=320, showTime=True),
                 btn("", icon="speaker.slash.fill", media="mute", width=44),
                 btn("", "ctrl+cmd+f", "arrow.up.left.and.arrow.down.right", width=44),
                 volume(),

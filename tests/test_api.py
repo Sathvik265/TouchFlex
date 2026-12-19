@@ -55,6 +55,58 @@ class ApiTest(SandboxTest):
         self.assertFalse(res["suspended"])
         self.assertTrue(ran.wait(2))
 
+    def test_tab_thumb_from_browser_extension(self):
+        import base64
+        from touchflex import icons, power, schema, store, tabs
+        from touchflex.server import EXTENSION_CHROMIUM_ID
+        url = "https://example.com/page"
+        chrome = {"Origin": "chrome-extension://" + EXTENSION_CHROMIUM_ID}
+        safari = {"Origin": "safari-web-extension://0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0"}
+        # no tab-preview widget yet: nothing wanted, no image stored
+        code, res, r = self.req("POST", "/api/tab-thumb", {"url": url}, headers=chrome)
+        self.assertEqual((code, res["want"]), (200, False))
+        self.assertEqual(r.getheader("Access-Control-Allow-Origin"), chrome["Origin"])
+        raw = store.load()
+        raw["profiles"].insert(0, {"id": "viv", "name": "Vivaldi", "matchBundleIds": ["com.vivaldi.Vivaldi"], "buttons": [
+            {"type": "widget", "widget": "tabPreviews", "label": "", "params": {}}]})
+        store.save(raw)
+        self.assertEqual(self.req("POST", "/api/tab-thumb", {"url": url}, headers=safari)[1], {"want": True, "fresh": False})
+        png = base64.b64decode(icons.render_sf("photo", 28, "#3399ff"))
+        code, res, _ = self.req("POST", "/api/tab-thumb", {"url": url, "image": base64.b64encode(png).decode()}, headers=safari)
+        self.assertEqual((code, res["fresh"]), (200, True))
+        self.assertTrue(os.path.exists(tabs.preview_cache(url)))
+        self.assertTrue(tabs.preview_fresh(url))
+        self.assertIn("safari", self.req("GET", "/api/state")[1]["watch"]["extension"])
+        # asleep (lid closed): the extension is told to stop
+        power.set_suspended(True)
+        self.addCleanup(power.set_suspended, False)
+        self.assertFalse(self.req("POST", "/api/tab-thumb", {"url": url}, headers=chrome)[1]["want"])
+        power.set_suspended(False)
+        # web pages, other extensions, non-images and odd URLs are refused
+        for origin in ("https://evil.example", "chrome-extension://abcdefghijklmnopabcdefghijklmnop", "null"):
+            self.assertEqual(self.req("POST", "/api/tab-thumb", {"url": url}, headers={"Origin": origin})[0], 403)
+        self.assertEqual(self.req("POST", "/api/tab-thumb", {"url": url, "image": base64.b64encode(b"GIF89a").decode()},
+                                  headers=chrome)[0], 400)
+        self.assertEqual(self.req("POST", "/api/tab-thumb", {"url": "file:///etc/passwd"}, headers=chrome)[0], 400)
+        self.assertEqual(self.req("POST", "/api/tab-thumb", raw=b"{}", headers={**chrome, "Content-Type": "text/plain"})[0], 403)
+        # CORS preflight only for the extension, only on this endpoint
+        self.assertEqual(self.req("OPTIONS", "/api/tab-thumb", headers=safari)[0], 204)
+        self.assertEqual(self.req("OPTIONS", "/api/tab-thumb", headers={"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.req("OPTIONS", "/api/store", headers=chrome)[0], 403)
+        # the extension's origin does not open the other endpoints
+        self.assertEqual(self.req("POST", "/api/power", {"suspended": True}, headers=chrome)[0], 403)
+
+    def test_browser_extension_setup_copies_chromium_build(self):
+        from touchflex.paths import home_dir
+        code, res, _ = self.req("POST", "/api/browser-extension", {"browser": "chromium"})
+        self.assertEqual(code, 200)
+        self.assertEqual(res["folder"], os.path.join(home_dir(), "browser-extension", "chromium"))
+        with open(os.path.join(res["folder"], "manifest.json")) as f:
+            m = json.load(f)
+        self.assertEqual((m["manifest_version"], m["background"]), (3, {"service_worker": "background.js"}))
+        self.assertTrue(os.path.exists(os.path.join(res["folder"], "background.js")))
+        self.assertEqual(self.req("POST", "/api/browser-extension", {"browser": "lynx"})[0], 422)
+
     def test_binds_loopback_only(self):
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
 

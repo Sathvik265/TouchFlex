@@ -369,6 +369,20 @@ def alive_file():
     return os.path.join(home_dir(), "agent.alive")
 
 
+def started_file():
+    """Replaced whenever the agent (re)starts, so file-driven Touch Bar scripts
+    notice at once that agent.alive is fresh again (see watch_lines)."""
+    return os.path.join(home_dir(), "signal", "agent-started")
+
+
+def watch_lines(*paths):
+    """AppleScript comment lines naming the files a script reads. TouchFlex's
+    built-in MTMR then runs the script when one of them changes (and every 15 s)
+    instead of every refreshInterval; a plain MTMR ignores the comments.
+    The files must be replaced atomically (write + rename), as _write does."""
+    return "".join(f"-- touchflex-watch {p}\n" for p in (started_file(),) + paths)
+
+
 def _as_lib():
     """AppleScript helpers prepended to card scripts: read a UTF-8 text file
     (or "" if missing/empty) and check that the TouchFlex agent is running
@@ -396,7 +410,7 @@ def np_items(source, width, align, params, color, tap_script, open_script):
     f = np_files(source, width)
     art_w, title_w, time_w = np_layout(width, params.get("showArtwork", True), params.get("showTime", True))
     tint = color or NP_TINT[source]
-    gate = (_as_lib() + 'if not tfAlive() then return ""\n'
+    gate = (watch_lines(f["state"], f["title"], f["time"], f["art"]) + _as_lib() + 'if not tfAlive() then return ""\n'
             f'if tfRead("{f["state"]}") does not start with "show" then return ""\n')
     items = []
 
@@ -425,7 +439,7 @@ def usage_text_file(style, show):
 
 def usage_item(style, show, width, align, logo_b64, color=None):
     """Claude logo (24 pt) + one line of live usage text."""
-    script = (_as_lib() + 'if not tfAlive() then return "TouchFlex is not running"\n'
+    script = (watch_lines(usage_text_file(style, show)) + _as_lib() + 'if not tfAlive() then return "TouchFlex is not running"\n'
               f'set t to tfRead("{usage_text_file(style, show)}")\n'
               'if t is "" then return "Connect Claude Code in TouchFlex"\nreturn t')
     it = {"type": "appleScriptTitledButton", "source": {"inline": script}, "refreshInterval": 2.0,
@@ -507,13 +521,25 @@ def _write(path, text):
     os.replace(tmp, path)
 
 
+_signalled = False
+
+
 def touch_alive():
+    global _signalled
     path = alive_file()
+    try:
+        fresh = _signalled and time.time() - os.path.getmtime(path) < ALIVE_SECONDS
+    except OSError:
+        fresh = False
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         with open(path, "a"):
             pass
         os.utime(path, None)
+        if not fresh:  # (re)started: wake the file-driven scripts
+            os.makedirs(os.path.dirname(started_file()), mode=0o700, exist_ok=True)
+            _write(started_file(), f"{time.time()}\n")
+            _signalled = True
     except OSError:
         pass
 
@@ -686,7 +712,8 @@ class CardManager:
                     src = music_art(info["key"]) if card["source"] == "music" else fetch_art_url(info["extra"], info["key"])
                     try:
                         if src:
-                            icons.pad_file(src, f["art"], 24, radius=4)
+                            icons.pad_file(src, f["art"] + ".tmp.png", 24, radius=4)
+                            os.replace(f["art"] + ".tmp.png", f["art"])  # atomic: see watch_lines
                         elif os.path.exists(f["art"]):
                             os.remove(f["art"])
                         self.sig["art:" + f["art"]] = info["key"]

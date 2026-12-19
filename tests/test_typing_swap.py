@@ -30,11 +30,15 @@ class CompileSwapTest(SandboxTest):
         tabs, sugg = items[:3], items[3:]
         self.assertEqual(len(sugg), 2)
         for it in tabs:  # tabs hide while typing
-            self.assertIn(text.typing_file(), it["source"]["inline"])
+            self.assertIn(f"-- touchflex-watch {text.typing_file()}\n", it["source"]["inline"])
             self.assertEqual(it["refreshInterval"], 1.0)
         for i, it in enumerate(sugg):  # suggestions show only while typing
             src = it["source"]["inline"]
-            self.assertTrue(src.startswith("set ok to false"))
+            code = "".join(l + "\n" for l in src.split("\n") if not l.startswith("-- touchflex-watch "))
+            self.assertTrue(code.startswith("set ok to false"))
+            # re-run when the suggestions or typing state change, not on a timer
+            self.assertIn(f"-- touchflex-watch {text.suggest_file()}\n", src)
+            self.assertIn(f"-- touchflex-watch {text.typing_file()}\n", src)
             self.assertIn(text.typing_file(), src)
             self.assertIn('if not ok then return ""', src)
             self.assertIn(f"item {i + 1} of ls", src)

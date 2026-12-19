@@ -192,6 +192,31 @@ def _check_action(a, path, problems):
         problems.append(f"{path}.url: required")
 
 
+def _check_scrubber(it, path, problems):
+    """TouchFlex's slider (app/mtmr_scrubber.swift) on an appleScriptTitledButton;
+    MTMR's decoder ignores the key, the built-in MTMR draws it."""
+    sc = it["touchflexScrubber"]
+    if it.get("type") != "appleScriptTitledButton" or not isinstance(sc, dict):
+        problems.append(f"{path}: must be an object on an appleScriptTitledButton")
+        return
+    mode = sc.get("mode")
+    if mode not in ("timeline", "jog"):
+        problems.append(f"{path}.mode: must be timeline or jog")
+    if mode == "timeline":
+        for k in ("read", "seek"):
+            _check_source(sc.get(k), f"{path}.{k}", problems)
+        if "%POSITION%" not in str((sc.get("seek") or {}).get("inline", "")):
+            problems.append(f"{path}.seek: must contain %POSITION%")
+    if mode == "jog":
+        codes = sc.get("keycodes")
+        if not (isinstance(codes, list) and len(codes) == 2
+                and all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 0xFF for c in codes)):
+            problems.append(f"{path}.keycodes: must be two key codes")
+    for k in ("refreshInterval", "stepWidth"):
+        if k in sc and (not isinstance(sc[k], (int, float)) or isinstance(sc[k], bool)):
+            problems.append(f"{path}.{k}: must be a number")
+
+
 def validate_items(items, prefix="items"):
     """Return a list of problems ([] = MTMR 0.28 will decode it)."""
     problems = []
@@ -226,6 +251,8 @@ def validate_items(items, prefix="items"):
             else:
                 for k, v in it["alternativeImages"].items():
                     _check_source(v, f"{p}.alternativeImages.{k}", problems)
+        if "touchflexScrubber" in it:
+            _check_scrubber(it, f"{p}.touchflexScrubber", problems)
         for k in ("longActionAppleScript",):
             if it.get("longAction") == "appleScript":
                 _check_source(it.get(k), f"{p}.{k}", problems)

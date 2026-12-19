@@ -39,8 +39,8 @@ import os
 import re
 
 from . import keys
-from .schema import (BROWSERS, CARD_WIDGETS, TAB_WIDGETS, TYPING_IDLE_DEFAULT, WIDGET_LOOK, element_align, normalize_store,
-                     preset_count)
+from .schema import (BROWSERS, CARD_WIDGETS, SCRUBBER_WIDGETS, TAB_WIDGETS, TYPING_IDLE_DEFAULT, WIDGET_LOOK, element_align,
+                     normalize_store, preset_count)
 
 TOGGLE_ICON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "rainbow-apple.png")
 
@@ -351,6 +351,8 @@ def compile_items(store, overrides=None, warnings=None):
                 out = [_toggle_item(ctx, b, p, pat)]
             elif b["type"] == "widget" and b["widget"] == "textSuggest":
                 out = _suggest_items(ctx, b, pat)
+            elif b["type"] == "widget" and b["widget"] in SCRUBBER_WIDGETS:
+                out = _scrubber_items(ctx, b, p, pat, overrides or {})
             else:
                 out = [compile_button(b, pat, ctx)]
             for it in out:
@@ -424,7 +426,7 @@ def _suggest_items(ctx, b, match, n=None, only_while_typing=False):
     only_while_typing (tab widgets that swap): the slots hide (title "" ->
     width 0) unless cards/typing.txt says you are typing, and while the
     TouchFlex agent is not running."""
-    from .cards import alive_file, ALIVE_SECONDS
+    from .cards import alive_file, watch_lines, ALIVE_SECONDS
     from .text import suggest_file, typing_file
     params = b.get("params") or {}
     n = int(n or params.get("slots", 3))
@@ -438,7 +440,7 @@ def _suggest_items(ctx, b, match, n=None, only_while_typing=False):
                 'if not ok then return ""\n')
     out = []
     for i in range(1, n + 1):
-        script = (gate + 'set s to ""\n'
+        script = (watch_lines(suggest_file(), *((typing_file(),) if only_while_typing else ())) + gate + 'set s to ""\n'
                   f'try\n  set s to read (POSIX file "{suggest_file()}") as «class utf8»\nend try\n'
                   'set ls to paragraphs of s\n'
                   f'if (count of ls) < {i} then return " "\n'
@@ -765,6 +767,34 @@ def _card_items(ctx, b, p, pattern, overrides):
     return out
 
 
+def _scrubber_items(ctx, b, p, pattern, overrides):
+    """timeline / photoSlider -> sliders drawn by the built-in MTMR (see scrubbers.py)."""
+    from . import mtmr, scrubbers
+    params = b.get("params") or {}
+    if not mtmr.embedded_version():
+        what = "video timeline" if b["widget"] == "timeline" else "photo slider"
+        ctx.warn(f"The {what} in '{p['name']}' is drawn by TouchFlex.app's built-in MTMR; a separate MTMR app "
+                 + ("shows a text timer instead" if b["widget"] == "timeline" else "does not show it"))
+    if b["widget"] == "photoSlider":
+        it = scrubbers.photo_item(ctx.scale_width(b.get("width") or scrubbers.PHOTO_WIDTH), params, b.get("color"))
+        it["matchAppId"] = pattern
+        return [it]
+    w = ctx.scale_width(b.get("width") or scrubbers.TIMELINE_WIDTH)
+    targets = scrubbers.timeline_targets(p, params.get("source", "auto"), overrides)
+    if not targets:
+        if p["matchUrlPatterns"]:
+            return []  # a website profile: compiled for a browser once one shows that site
+        ctx.warn(f"The video timeline in '{p['name']}' has no player to follow: bind the profile to QuickTime Player, TV, "
+                 "VLC, Music, Spotify or a browser, or pick its source")
+        return []
+    out = []
+    for source, browser, only in targets:
+        it = scrubbers.timeline_item(source, browser, w, params, b.get("color"))
+        it["matchAppId"] = combine_match(pattern, "^" + _escape(only) + "$") if only else pattern
+        out.append(it)
+    return out
+
+
 def media_browsers(profile, overrides=None):
     """Browsers (and sites installed as browser apps) a YouTube widget serves."""
     from .cards import PWA_RE
@@ -893,6 +923,10 @@ def estimate_width(b):
             return 56 if params.get("control", "playPause") == "playPause" else 44
         if w == "textSuggest":
             return int(params.get("slots", 3)) * ((b.get("width") or SUGGEST_SLOT_W) + 1)
+        if w == "timeline":
+            return 320
+        if w == "photoSlider":
+            return 220
         return {"escape": 64, "time": 70, "music": 160, "network": 80, "dock": 220, "presetToggle": 72}.get(w, 50)
     text = _title(b) if t == "button" else "…"
     return max(44, 16 + 8 * len(text) + (22 if b.get("icon") and b["icon"]["kind"] != "emoji" else 0))

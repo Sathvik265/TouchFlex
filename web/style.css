@@ -356,6 +356,26 @@ input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; }
 .tb-slider .knob { position: absolute; left: 60%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%) scale(var(--knob, .8));
   border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; }
 .tb-slider .knob.custom { background: transparent; box-shadow: none; width: auto; height: auto; }
+/* video timeline / photo slider (app/mtmr_scrubber.swift); sizes in em of the 15 pt item font */
+.tbi.k-scrub { padding: 0 6px; }
+.tbi.k-scrub .tbi-inner { width: 100%; overflow: visible; }
+.tb-scrub { display: flex; align-items: center; gap: .4em; width: 100%; pointer-events: none; }
+.tb-scrub .t { flex: none; font-size: .87em; font-weight: 500; font-variant-numeric: tabular-nums; color: #fff; }
+.tb-scrub .t.dim { opacity: .6; }
+.tb-scrub .track { position: relative; flex: 1; height: .27em; border-radius: .14em; background: rgba(255,255,255,.25); }
+.tb-scrub .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 38%; border-radius: .14em; background: #fff; }
+.tb-scrub .head { position: absolute; left: 38%; top: 50%; width: .27em; height: 1.33em; border-radius: .14em; background: #fff; transform: translate(-50%, -50%); }
+.tb-jogwrap { position: relative; display: block; width: 100%; height: 1.6em; pointer-events: none; }
+.tb-jog { position: absolute; inset: 0; border-radius: .33em; background-color: rgba(255,255,255,.1);
+  background-image: repeating-linear-gradient(90deg, rgba(255,255,255,.7) 0 .1em, transparent .1em 1.467em),
+                    repeating-linear-gradient(90deg, transparent 0 .733em, rgba(255,255,255,.35) .733em .833em, transparent .833em 1.467em);
+  background-size: 100% .8em, 100% .4em; background-position: center, center; background-repeat: no-repeat;
+  -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,.3), #000 35%, #000 65%, rgba(0,0,0,.3));
+          mask-image: linear-gradient(90deg, rgba(0,0,0,.3), #000 35%, #000 65%, rgba(0,0,0,.3)); }
+.tb-jogwrap .mark { position: absolute; left: 50%; top: .13em; bottom: .13em; width: .2em; border-radius: .1em; background: #ffd60a; transform: translateX(-50%); }
+.tb-jogwrap .chev { position: absolute; top: 50%; transform: translateY(-50%); font-size: .8em; font-weight: 600; color: rgba(255,255,255,.55); }
+.tb-jogwrap .chev.l { left: .5em; }
+.tb-jogwrap .chev.r { right: .5em; }
 .tbi.k-dock { gap: 4px; justify-content: flex-start; padding: 0 2px; }
 .tbi.k-dock .tbi-inner { justify-content: flex-start; overflow: hidden; width: 100%; }
 .dock-app { position: relative; display: inline-flex; flex-direction: column; align-items: center; pointer-events: none; }

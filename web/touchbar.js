@@ -158,6 +158,26 @@ function itemSpec(b, p) {
     spec.width = spec.width || Math.min(apps.length * 36 + 4, 400) || 120;
     return spec;
   }
+  if (t === "timeline") {
+    // drawn by the built-in MTMR (app/mtmr_scrubber.swift): elapsed, track + playhead, remaining
+    spec.kind = "scrub"; spec.bordered = !!spec.bg;
+    spec.width = spec.width || 320;
+    const showTime = b.params?.showTime !== false;
+    add(el("span", { class: "tb-scrub" },
+      showTime ? el("span", { class: "t", text: "1:23" }) : null,
+      el("span", { class: "track" }, el("span", { class: "fill" }), el("span", { class: "head" })),
+      showTime ? el("span", { class: "t dim", text: "-2:14" }) : null));
+    spec.note = "video timeline: drag to seek (sample position)";
+    return spec;
+  }
+  if (t === "photoSlider") {
+    spec.kind = "scrub"; spec.bordered = !!spec.bg;
+    spec.width = spec.width || 220;
+    add(el("span", { class: "tb-jogwrap" }, el("span", { class: "tb-jog" }), el("span", { class: "mark" }),
+      el("span", { class: "chev l", text: "‹" }), el("span", { class: "chev r", text: "›" })));
+    spec.note = "photo slider: drag to step through photos";
+    return spec;
+  }
   if (b.type === "widget" && typeof WIDGET_LOOK !== "undefined" && WIDGET_LOOK[t] && !["presetToggle", "player", "nowPlaying", "tabIcons", "tabPreviews", "claudeUsage"].includes(t)) {
     const caps = WIDGET_LOOK[t];
     spec.bg = caps.includes("color") ? b.color || null : null;

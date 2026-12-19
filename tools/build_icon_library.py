@@ -9,8 +9,12 @@
                                fresh render at your chosen size/colour)
   web/icons/index.json         manifest
 
+The SF list is the curated one below plus every symbol a palette uses, so the
+editor never previews a palette button as blank.
+
 macOS only (uses sips + osascript). Run from the repo root:
-  python3 tools/build_icon_library.py
+  python3 tools/build_icon_library.py            # everything
+  python3 tools/build_icon_library.py --sf-only  # add missing SF Symbols, keep everything else
 """
 import base64
 import hashlib
@@ -23,7 +27,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from touchflex import icons, lenient_json, presets  # noqa: E402
+from touchflex import icons, lenient_json, palettes, presets  # noqa: E402
 
 OUT = os.path.join(HERE, "web", "icons")
 MAX_H = 64          # px; larger icons are downscaled for the library
@@ -123,9 +127,20 @@ def collect_preset_images():
     return found
 
 
+def palette_symbols():
+    items = [b for v in palettes.categories().values() for _, b in v]
+    items += [b for a in palettes.apps().values() for _, b in a["items"]]
+    return [b["icon"]["value"] for b in items if b.get("icon") and b["icon"]["kind"] == "sf"]
+
+
 def main():
     if sys.platform != "darwin":
         sys.exit("macOS only")
+    if "--sf-only" in sys.argv[1:]:
+        with open(os.path.join(OUT, "index.json")) as f:
+            manifest = {"preset": json.load(f)["preset"], "sf": []}
+        build_sf(manifest, keep_existing=True)
+        return
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(os.path.join(OUT, "preset"))
     os.makedirs(os.path.join(OUT, "sf"))
@@ -159,8 +174,16 @@ def main():
         else:
             by_file[e["file"]] = e
     manifest["preset"] = sorted(by_file.values(), key=lambda e: (e["name"].lower(), e["file"]))
+    build_sf(manifest)
 
-    jobs = [(n, 18, "#ffffff") for n in dict.fromkeys(SF_SYMBOLS)]
+
+def build_sf(manifest, keep_existing=False):
+    names = list(dict.fromkeys(SF_SYMBOLS + palette_symbols()))
+    if keep_existing:
+        have = [n for n in names if os.path.exists(os.path.join(OUT, "sf", n + ".png"))]
+        manifest["sf"].extend(have)
+        names = [n for n in names if n not in have]
+    jobs = [(n, 18, "#ffffff") for n in names]
     rendered = icons.render_sf_many(jobs)
     for (name, _, _), b64 in rendered.items():
         if b64:

@@ -1,0 +1,1237 @@
+diff --git a/MTMR/AppleScriptTouchBarItem.swift b/MTMR/AppleScriptTouchBarItem.swift
+index 1ee67a7..81776d2 100644
+--- a/MTMR/AppleScriptTouchBarItem.swift
++++ b/MTMR/AppleScriptTouchBarItem.swift
+@@ -34,7 +34,16 @@ class AppleScriptTouchBarItem: CustomButtonTouchBarItem {
+                 }
+                 return
+             }
+-            self.refreshAndSchedule()
++            // TouchFlex's file-driven scripts run when their files change, not on a timer
++            let watched = TouchFlexFileWatch.paths(in: script.source ?? "")
++            if watched.isEmpty {
++                self.refreshAndSchedule()
++            } else {
++                self.refresh()
++                TouchFlexFileWatch.shared.add(self, paths: watched) { [weak self] in
++                    DispatchQueue.appleScriptQueue.async { self?.refresh() }
++                }
++            }
+         }
+     }
+ 
+@@ -42,30 +51,61 @@ class AppleScriptTouchBarItem: CustomButtonTouchBarItem {
+         fatalError("init(coder:) has not been implemented")
+     }
+ 
++    deinit {
++        TouchFlexFileWatch.shared.remove(self)
++    }
++
+     func refreshAndSchedule() {
++        refresh()
++        DispatchQueue.appleScriptQueue.asyncAfter(deadline: .now() + interval) { [weak self] in
++            self?.refreshAndSchedule()
++        }
++    }
++
++    /// Runs the script once (on appleScriptQueue) and shows the result.
++    func refresh() {
+         #if DEBUG
+             print("refresh happened (interval \(interval)), self \(identifier.rawValue))")
+         #endif
+-        let scriptResult = execute()
+-        DispatchQueue.main.async {
+-            self.title = scriptResult
+-            self.forceHideConstraint.isActive = scriptResult == ""
+-            #if DEBUG
+-                print("did set new script result title \(scriptResult)")
+-            #endif
+-        }
+-        DispatchQueue.appleScriptQueue.asyncAfter(deadline: .now() + interval) { [weak self] in
+-            self?.refreshAndSchedule()
++        // nobody can see the Touch Bar while the screen sleeps: don't run the script
++        if TouchBarPower.shared.awake {
++            let scriptResult = execute()
++            DispatchQueue.main.async { [weak self] in
++                guard let self = self else { return }
++                // setting an unchanged title still rebuilt the button's title and made
++                // WindowServer redraw the bar, once per interval per item
++                if self.title != scriptResult { self.title = scriptResult }
++                let hide = scriptResult == ""
++                if self.forceHideConstraint.isActive != hide { self.forceHideConstraint.isActive = hide }
++                #if DEBUG
++                    print("did set new script result title \(scriptResult)")
++                #endif
++            }
+         }
+     }
+ 
++    // appleScriptQueue only: the image last shown, so an unchanged one is not set again
++    private var iconLabel: String?
++    private var iconData: Data?
++
+     func updateIcon(iconLabel: String) {
+-        if alternativeImages[iconLabel] != nil {
+-            DispatchQueue.main.async {
+-                self.image = self.alternativeImages[iconLabel]!.image
+-            }
+-        } else {
++        guard let source = alternativeImages[iconLabel] else {
+             print("Cannot find icon with label \"\(iconLabel)\"")
++            return
++        }
++        // a filePath image can change on disk under the same label (tab slots,
++        // artwork): compare its bytes; other images only change with the label
++        if let path = (source as? Source)?.filePath {
++            let data = path.fileData
++            guard iconLabel != self.iconLabel || data != iconData else { return }
++            self.iconLabel = iconLabel
++            iconData = data
++            DispatchQueue.main.async { [weak self] in self?.image = data?.image }
++        } else {
++            guard iconLabel != self.iconLabel else { return }
++            self.iconLabel = iconLabel
++            iconData = nil
++            DispatchQueue.main.async { [weak self] in self?.image = source.image }
+         }
+     }
+ 
+diff --git a/MTMR/BasicView.swift b/MTMR/BasicView.swift
+index 99575fd..76b47f8 100644
+--- a/MTMR/BasicView.swift
++++ b/MTMR/BasicView.swift
+@@ -94,16 +94,19 @@ class BasicView: NSCustomTouchBarItem, NSGestureRecognizerDelegate {
+         twofingers = NSPanGestureRecognizer(target: self, action: #selector(twofingersHandler(_:)))
+         twofingers.numberOfTouchesRequired = 2
+         twofingers.allowedTouchTypes = .direct
++        twofingers.delegate = self
+         view.addGestureRecognizer(twofingers)
+ 
+         threefingers = NSPanGestureRecognizer(target: self, action: #selector(threefingersHandler(_:)))
+         threefingers.numberOfTouchesRequired = 3
+         threefingers.allowedTouchTypes = .direct
++        threefingers.delegate = self
+         view.addGestureRecognizer(threefingers)
+ 
+         fourfingers = NSPanGestureRecognizer(target: self, action: #selector(fourfingersHandler(_:)))
+         fourfingers.numberOfTouchesRequired = 4
+         fourfingers.allowedTouchTypes = .direct
++        fourfingers.delegate = self
+         view.addGestureRecognizer(fourfingers)
+     }
+ 
+@@ -111,6 +114,12 @@ class BasicView: NSCustomTouchBarItem, NSGestureRecognizerDelegate {
+         fatalError("init(coder:) has not been implemented")
+     }
+ 
++    /// A drag on a volume / brightness slider keeps its touch to itself: a second
++    /// finger brushing the bar used to cancel it and send volume keys on top.
++    func gestureRecognizerShouldBegin(_: NSGestureRecognizer) -> Bool {
++        return !CustomSlider.isTracking
++    }
++
+     func gestureHandler(position: CGFloat, fingers: Int, state: NSGestureRecognizer.State) {
+         switch state {
+         case .began:
+diff --git a/MTMR/CustomButtonTouchBarItem.swift b/MTMR/CustomButtonTouchBarItem.swift
+index aff23bd..08e4312 100644
+--- a/MTMR/CustomButtonTouchBarItem.swift
++++ b/MTMR/CustomButtonTouchBarItem.swift
+@@ -30,6 +30,13 @@ class CustomButtonTouchBarItem: NSCustomTouchBarItem, NSGestureRecognizerDelegat
+         }
+     }
+     var finishViewConfiguration: ()->() = {}
++
++    /// Volume, brightness and keyboard-light keys: act on touch-down, as Apple's
++    /// own Touch Bar keys do, and repeat while the finger stays down.
++    var repeatsWhileHeld: Bool {
++        get { multiClick.repeatsWhileHeld }
++        set { multiClick.repeatsWhileHeld = newValue }
++    }
+     
+     private var button: NSButton!
+     private var longClick: LongPressGestureRecognizer!
+@@ -220,6 +227,8 @@ final class MultiClickGestureRecognizer: NSClickGestureRecognizer {
+     
+     public var isDoubleClickEnabled = true
+     public var isTripleClickEnabled = true
++    public var repeatsWhileHeld = false
++    private var repeatTimer: Timer?
+ 
+     override var action: Selector? {
+         get {
+@@ -245,11 +254,45 @@ final class MultiClickGestureRecognizer: NSClickGestureRecognizer {
+     override func touchesBegan(with event: NSEvent) {
+         HapticFeedback.instance.tap(type: .click)
+         super.touchesBegan(with: event)
++        guard repeatsWhileHeld else { return }
++        // fire now (a tap no longer waits for the finger to lift), then repeat
++        // after a key-repeat-like delay for as long as the touch lasts
++        _ = target?.perform(_action)
++        stopRepeating()
++        let t = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
++            guard let self = self else { return }
++            let r = Timer(timeInterval: 0.09, repeats: true) { [weak self] _ in
++                guard let self = self else { return }
++                _ = self.target?.perform(self._action)
++            }
++            RunLoop.main.add(r, forMode: .common)
++            self.repeatTimer = r
++        }
++        RunLoop.main.add(t, forMode: .common)
++        repeatTimer = t
++    }
++
++    private func stopRepeating() {
++        repeatTimer?.invalidate()
++        repeatTimer = nil
++    }
++
++    override func touchesCancelled(with event: NSEvent) {
++        stopRepeating()
++        super.touchesCancelled(with: event)
++    }
++
++    deinit {
++        repeatTimer?.invalidate()
+     }
+ 
+     override func touchesEnded(with event: NSEvent) {
+         HapticFeedback.instance.tap(type: .back)
+         super.touchesEnded(with: event)
++        if repeatsWhileHeld {
++            stopRepeating() // already acted on touch-down
++            return
++        }
+         _clickCount += 1
+         
+         var delayThreshold: TimeInterval // fine tune this as needed
+diff --git a/MTMR/CustomSlider.swift b/MTMR/CustomSlider.swift
+index 7d03501..e65f88e 100644
+--- a/MTMR/CustomSlider.swift
++++ b/MTMR/CustomSlider.swift
+@@ -67,9 +67,116 @@ class CustomSliderCell: NSSliderCell {
+     }
+ }
+ 
++/// The volume and brightness sliders. Touches are handled here, not by AppKit:
++/// NSSlider moves the knob to wherever the finger lands, so on a slider ~150 pt
++/// wide a touch beside the knob threw the level across half its range. Here a drag
++/// is relative: the level changes by as much as the finger moves, wherever the
++/// drag starts, and a touch that does not move changes nothing.
+ class CustomSlider: NSSlider {
+     var currentValue: CGFloat = 0
+ 
++    // MARK: touch tracking (main thread)
++
++    private static weak var active: CustomSlider?
++    private static var lastTouchEvent: TimeInterval = 0
++    /// Finger travel before a drag starts, so a resting finger changes nothing. Kept
++    /// small: until it is passed the slider does not move, which feels like lag.
++    private static let slop: CGFloat = 1.5
++
++    /// A finger is dragging a slider. Expires 3 s after the last touch event, so a
++    /// lost "touch ended" cannot hold up the rest of the bar for good.
++    static var isTracking: Bool {
++        active != nil && ProcessInfo.processInfo.systemUptime - lastTouchEvent < 3
++    }
++
++    private var touchID: (NSCopying & NSObjectProtocol)?
++    private var dragging = false
++    private var anchorX: CGFloat = 0
++    private var anchorValue = 0.0
++    private var activity: NSObjectProtocol?
++
++    /// Shows a level that did not come from this slider; ignored under a finger.
++    func show(_ value: Double) {
++        guard touchID == nil || !Self.isTracking, abs(value - doubleValue) > 0.01 else { return }
++        doubleValue = value
++    }
++
++    private func trackedTouch(in event: NSEvent, _ phase: NSTouch.Phase) -> NSTouch? {
++        guard let id = touchID else { return nil }
++        return event.touches(matching: phase, in: self).first { $0.identity.isEqual(id) }
++    }
++
++    override func touchesBegan(with event: NSEvent) {
++        // one finger at a time, unless the previous one was lost without an "ended"
++        if touchID != nil, Self.isTracking { return }
++        guard isEnabled, let touch = event.touches(matching: .began, in: self).first else { return }
++        endTouch()
++        touchID = touch.identity
++        dragging = false
++        anchorX = touch.location(in: self).x
++        anchorValue = doubleValue
++        Self.active = self
++        Self.lastTouchEvent = ProcessInfo.processInfo.systemUptime
++        // TouchFlex is always in the background: keep App Nap away during the drag
++        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
++                                                         reason: "Touch Bar slider")
++    }
++
++    override func touchesMoved(with event: NSEvent) {
++        guard let touch = trackedTouch(in: event, .touching) else { return }
++        let x = touch.location(in: self).x
++        if !Self.isTracking { // a long rest: the level may have changed meanwhile, carry on from it
++            anchorX = x
++            anchorValue = doubleValue
++        }
++        Self.lastTouchEvent = ProcessInfo.processInfo.systemUptime
++        move(to: x)
++    }
++
++    override func touchesEnded(with event: NSEvent) {
++        // the lift itself is not a move: a finger rolls by a few points as it leaves
++        if trackedTouch(in: event, [.ended, .cancelled]) != nil { endTouch() }
++    }
++
++    override func touchesCancelled(with event: NSEvent) {
++        if trackedTouch(in: event, [.ended, .cancelled]) != nil { endTouch() }
++    }
++
++    override func viewWillMove(toWindow newWindow: NSWindow?) {
++        super.viewWillMove(toWindow: newWindow)
++        if newWindow !== window { endTouch() } // no "ended" arrives once the bar is replaced
++    }
++
++    deinit {
++        if let a = activity { ProcessInfo.processInfo.endActivity(a) }
++    }
++
++    private func endTouch() {
++        touchID = nil
++        dragging = false
++        if Self.active === self { Self.active = nil }
++        if let a = activity { ProcessInfo.processInfo.endActivity(a) }
++        activity = nil
++    }
++
++    private func move(to x: CGFloat) {
++        if !dragging {
++            guard abs(x - anchorX) >= Self.slop else { return }
++            dragging = true // the slop is made up at once (about 1 %), so the knob stays under the finger
++        }
++        let knob = (cell as? NSSliderCell)?.knobThickness ?? 0
++        let travel = Double(max(20, bounds.width - knob))
++        let wanted = anchorValue + Double(x - anchorX) / travel * (maxValue - minValue)
++        let value = min(maxValue, max(minValue, wanted))
++        if value != wanted { // past the end: turning back responds at once
++            anchorX = x
++            anchorValue = value
++        }
++        guard value != doubleValue else { return }
++        doubleValue = value
++        sendAction(action, to: target)
++    }
++
+     override func setNeedsDisplay(_ invalidRect: NSRect) {
+         super.setNeedsDisplay(invalidRect)
+     }
+diff --git a/MTMR/ItemsParsing.swift b/MTMR/ItemsParsing.swift
+index a0ccbab..1807dc4 100644
+--- a/MTMR/ItemsParsing.swift
++++ b/MTMR/ItemsParsing.swift
+@@ -5,6 +5,22 @@ extension Data {
+     /// Returns nil for an unreadable or invalid preset instead of trapping: the caller
+     /// (TouchBarController.reloadPreset) then shows a "bad preset" button. The file watcher reloads
+     /// on every write, so a typo in a hand-edited file or a half-written save used to crash MTMR.
++    /// The items plus, for each, its own JSON text. TouchBarController derives an
++    /// item's identifier from that text, so an item whose definition did not change
++    /// keeps its identifier (and its live widget) when items.json is rewritten.
++    func barItemDefinitionsWithKeys() -> (items: [BarItemDefinition], keys: [String])? {
++        guard let text = utf8string else { return nil }
++        do {
++            let value = try JSONValue.parse(text)
++            let items = try JSONDecoder().decode([BarItemDefinition].self, from: Data(value.serialized().utf8))
++            guard case let .array(elements) = value, elements.count == items.count else { return (items, []) }
++            return (items, elements.map { $0.serialized(indent: 0) })
++        } catch {
++            NSLog("MTMR: cannot parse preset: \(error)")
++            return nil
++        }
++    }
++
+     func barItemDefinitions() -> [BarItemDefinition]? {
+         guard let text = utf8string else { return nil }
+         do {
+diff --git a/MTMR/ShellScriptTouchBarItem.swift b/MTMR/ShellScriptTouchBarItem.swift
+index 668a4e3..9932cca 100644
+--- a/MTMR/ShellScriptTouchBarItem.swift
++++ b/MTMR/ShellScriptTouchBarItem.swift
+@@ -34,6 +34,13 @@ class ShellScriptTouchBarItem: CustomButtonTouchBarItem {
+     }
+     
+     func refreshAndSchedule() {
++        guard TouchBarPower.shared.awake else {
++            // screen asleep: don't spawn a shell nobody will see the result of
++            DispatchQueue.shellScriptQueue.asyncAfter(deadline: .now() + max(interval, 2)) { [weak self] in
++                self?.refreshAndSchedule()
++            }
++            return
++        }
+         // Execute script and get result
+         let scriptResult = execute(source)
+         var rawTitle: String, image: NSImage?
+@@ -63,11 +70,12 @@ class ShellScriptTouchBarItem: CustomButtonTouchBarItem {
+             if (newBackgoundColor != self?.backgroundColor) { // performance optimization because of reinstallButton
+                 self?.backgroundColor = newBackgoundColor
+             }
+-            self?.attributedTitle = title
++            if self?.attributedTitle.isEqual(to: title) == false { self?.attributedTitle = title }
+             if json {
+                 self?.image = image
+             }
+-            self?.forceHideConstraint.isActive = scriptResult == ""
++            let hide = scriptResult == ""
++            if self?.forceHideConstraint.isActive != hide { self?.forceHideConstraint.isActive = hide }
+         }
+         
+         // Schedule next update
+diff --git a/MTMR/TouchBarController.swift b/MTMR/TouchBarController.swift
+index fc69ff1..718c0d8 100644
+--- a/MTMR/TouchBarController.swift
++++ b/MTMR/TouchBarController.swift
+@@ -83,6 +83,8 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+     fileprivate var lastPresetPath = ""
+     var jsonItems: [BarItemDefinition] = []
+     var itemDefinitions: [NSTouchBarItem.Identifier: BarItemDefinition] = [:]
++    /// Each item's own JSON text, for options MTMR's decoder does not know (TouchFlex scrubbers).
++    var itemJSONs: [NSTouchBarItem.Identifier: String] = [:]
+     var items: [NSTouchBarItem.Identifier: NSTouchBarItem] = [:]
+     var leftIdentifiers: [NSTouchBarItem.Identifier] = []
+     var centerIdentifiers: [NSTouchBarItem.Identifier] = []
+@@ -90,6 +92,13 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+     var basicViewIdentifier = NSTouchBarItem.Identifier("com.toxblh.mtmr.scrollView.".appending(UUID().uuidString))
+     var basicView: BasicView?
+     var swipeItems: [SwipeItem] = []
++    /// matchAppId compiled once per load, not once per item on every app switch.
++    /// nil value: the pattern does not compile, so the item never shows (it used to crash).
++    private var matchRegexes: [NSTouchBarItem.Identifier: NSRegularExpression?] = [:]
++    /// The bar must be rebuilt even if the visible items did not change (new NSTouchBar).
++    private var needsRebuild = true
++    /// Per-item JSON of the loaded preset; an identical rewrite of items.json is a no-op.
++    private var loadedKeys: [String] = []
+ 
+     var blacklistAppIdentifiers: [String] = []
+     var frontmostApplicationIdentifier: String? {
+@@ -114,7 +123,8 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+                 actions: [
+                     Action(trigger: .singleTap, value: .custom(closure: { [weak self] in
+                         guard let `self` = self else { return }
+-                        self.reloadPreset(path: self.lastPresetPath)
++                        // a group popover took over the bar: rebuild it even though the file is unchanged
++                        self.reloadPreset(path: self.lastPresetPath, force: true)
+                     }))
+                 ],
+                 legacyAction: .none,
+@@ -131,58 +141,41 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+         reloadStandardConfig()
+     }
+ 
+-    func createAndUpdatePreset(newJsonItems: [BarItemDefinition]) {
++    func createAndUpdatePreset(newJsonItems: [BarItemDefinition], keys: [String] = []) {
+         if let oldBar = self.touchBar {
+             minimizeSystemModal(oldBar)
+         }
+         touchBar = NSTouchBar()
+         jsonItems = newJsonItems
+         itemDefinitions = [:]
++        loadedKeys = keys
++
++        loadItemDefinitions(jsonItems: jsonItems, keys: keys)
++        needsRebuild = true
+ 
+-        loadItemDefinitions(jsonItems: jsonItems)
+-        
+         updateActiveApp()
+     }
+     
+     func didItemsChange(prevItems: [NSTouchBarItem.Identifier: NSTouchBarItem], prevSwipeItems: [SwipeItem]) -> Bool {
+-        var changed = items.count != prevItems.count || swipeItems.count != prevSwipeItems.count
+-        
+-        if !changed {
+-            for (item, prevItem) in zip(items, prevItems) {
+-                if item.key != prevItem.key {
+-                    changed = true
+-                    break
+-                }
+-            }
+-        }
+-
+-        if !changed {
+-            for (swipeItem, prevSwipeItem) in zip(swipeItems, prevSwipeItems) {
+-                if !swipeItem.isEqual(prevSwipeItem) {
+-                    changed = true
+-                    break
+-                }
+-            }
+-        }
+-
+-        return changed
++        // the old zip over two dictionaries compared keys in hash order, which is not
++        // guaranteed to match even for equal key sets
++        if Set(items.keys) != Set(prevItems.keys) { return true }
++        if swipeItems.count != prevSwipeItems.count { return true }
++        let prev = Set(prevSwipeItems.map { ObjectIdentifier($0) })
++        return swipeItems.contains { !prev.contains(ObjectIdentifier($0)) }
+     }
+     
+     func prepareTouchBar() {
+         let prevItems = items
+         let prevSwipeItems = swipeItems
+ 
++        // reuses the widgets of items that stay visible; creates only the new ones
+         createItems()
+ 
+-        let changed = didItemsChange(prevItems: prevItems, prevSwipeItems: prevSwipeItems)
+-
+-        if !changed {
+-            // Keep timer-backed items alive while the existing BasicView owns
+-            // their views. Replacing them here freezes dynamic widgets.
+-            items = prevItems
+-            swipeItems = prevSwipeItems
++        if !needsRebuild && !didItemsChange(prevItems: prevItems, prevSwipeItems: prevSwipeItems) {
+             return
+         }
++        needsRebuild = false
+         
+         let centerItems = centerIdentifiers.compactMap({ (identifier) -> NSTouchBarItem? in
+             items[identifier]
+@@ -222,8 +215,20 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+         basicView?.legacyGesturesEnabled = AppSettings.multitouchGestures
+     }
+ 
++    private var appChangePending = false
++
+     @objc func activeApplicationChanged(_: Notification) {
+-        updateActiveApp()
++        if !appChangePending { updateForActiveApp() }
++    }
++
++    /// Rebuilding the bar takes a slider away from under the finger: wait for the drag to end.
++    private func updateForActiveApp() {
++        appChangePending = CustomSlider.isTracking
++        if appChangePending {
++            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.updateForActiveApp() }
++        } else {
++            updateActiveApp()
++        }
+     }
+ 
+     func updateActiveApp() {
+@@ -269,28 +274,58 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+     }
+ 
+-    func reloadPreset(path: String) {
++    func reloadPreset(path: String, force: Bool = false) {
+         // Replacing the system-modal Touch Bar while a modal session runs (e.g. an AppleScript
+         // "Where is <app>?" dialog surfaced when MTMR is activated) crashed AppKit with
+         // "NSConcretePointerArray was mutated while being enumerated" in
+         // +[NSFunctionRow markActiveFunctionRowsAsDimmed:]. Retry once the modal session has ended.
+         if NSApp.modalWindow != nil {
+-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reloadPreset(path: path) }
++            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reloadPreset(path: path, force: force) }
+             return
+         }
++        // likewise while a slider is dragged: a reload would drop the drag
++        if !force, CustomSlider.isTracking {
++            scheduleReload(path: path)
++            return
++        }
++        guard let parsed = path.fileData?.barItemDefinitionsWithKeys() else {
++            lastPresetPath = path
++            loadedKeys = []
++            createAndUpdatePreset(newJsonItems: [BarItemDefinition(type: .staticButton(title: "bad preset"), actions: [], action: .none, legacyLongAction: .none, additionalParameters: [:])])
++            return
++        }
++        // the engine rewrites items.json whenever a browser tab enters or leaves a URL
++        // profile; an identical file needs no reload at all
++        if !force, path == lastPresetPath, !parsed.keys.isEmpty, parsed.keys == loadedKeys, touchBar != nil { return }
+         lastPresetPath = path
+-        let items = path.fileData?.barItemDefinitions() ?? [BarItemDefinition(type: .staticButton(title: "bad preset"), actions: [], action: .none, legacyLongAction: .none, additionalParameters: [:])]
+-        createAndUpdatePreset(newJsonItems: items)
++        createAndUpdatePreset(newJsonItems: parsed.items, keys: parsed.keys)
+     }
+ 
+-    func loadItemDefinitions(jsonItems: [BarItemDefinition]) {
+-        let dateFormatter = DateFormatter()
+-        dateFormatter.dateFormat = "HH-mm-ss"
+-        let time = dateFormatter.string(from: Date())
+-        for item in jsonItems {
+-            let identifierString = item.type.identifierBase.appending(time + "--" + UUID().uuidString)
+-            let identifier = NSTouchBarItem.Identifier(identifierString)
++    func loadItemDefinitions(jsonItems: [BarItemDefinition], keys: [String] = []) {
++        leftIdentifiers = []
++        centerIdentifiers = []
++        rightIdentifiers = []
++        matchRegexes = [:]
++        itemJSONs = [:]
++        var seen: [String: Int] = [:]
++        for (index, item) in jsonItems.enumerated() {
++            // Stable identifier: same JSON, same identifier, so the widget built for
++            // it last time is reused (no new timers, no recompiled AppleScript).
++            let suffix: String
++            if index < keys.count {
++                let key = String(UInt(bitPattern: keys[index].hashValue), radix: 36)
++                let n = seen[key, default: 0]
++                seen[key] = n + 1
++                suffix = key + "-" + String(n)
++            } else {
++                suffix = UUID().uuidString
++            }
++            let identifier = NSTouchBarItem.Identifier(item.type.identifierBase.appending(suffix))
+             itemDefinitions[identifier] = item
++            if index < keys.count { itemJSONs[identifier] = keys[index] }
++            if case let .matchAppId(pattern)? = item.additionalParameters[.matchAppId] {
++                matchRegexes[identifier] = try? NSRegularExpression(pattern: pattern)
++            }
+             if item.align == .left {
+                 leftIdentifiers.append(identifier)
+             }
+@@ -304,29 +339,33 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+     }
+ 
+     func createItems() {
++        let previous = items
++        var previousSwipes: [NSTouchBarItem.Identifier: SwipeItem] = [:]
++        swipeItems.forEach { previousSwipes[$0.identifier] = $0 }
+         items = [:]
+         swipeItems = []
+ 
++        let frontApp = frontmostApplicationIdentifier
+         for (identifier, definition) in itemDefinitions {
+-            var show = true
+-            
+-            if let frontApp = frontmostApplicationIdentifier {
+-                if case let .matchAppId(regexString)? = definition.additionalParameters[.matchAppId] {
+-                    let regex = try! NSRegularExpression(pattern: regexString)
+-                    let range = NSRange(location: 0, length: frontApp.count)
+-                    if regex.firstMatch(in: frontApp, range: range) == nil {
+-                        show = false
+-                    }
+-                }
++            if let frontApp = frontApp, let compiled = matchRegexes[identifier] {
++                guard let regex = compiled,
++                      regex.firstMatch(in: frontApp, range: NSRange(frontApp.startIndex..., in: frontApp)) != nil else { continue }
+             }
+-            
+-            if show {
+-                let item = createItem(forIdentifier: identifier, definition: definition)
+-                if item is SwipeItem {
+-                    swipeItems.append(item as! SwipeItem)
+-                } else {
+-                    items[identifier] = item
+-                }
++            // Before, every app switch built a fresh widget for every visible item and
++            // the old ones were never freed (their timers held them).
++            if let existing = previous[identifier] {
++                items[identifier] = existing
++                continue
++            }
++            if let existing = previousSwipes[identifier] {
++                swipeItems.append(existing)
++                continue
++            }
++            let item = createItem(forIdentifier: identifier, definition: definition)
++            if let swipe = item as? SwipeItem {
++                swipeItems.append(swipe)
++            } else {
++                items[identifier] = item
+             }
+         }
+     }
+@@ -374,6 +413,12 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+     }
+ 
+     func createItem(forIdentifier identifier: NSTouchBarItem.Identifier, definition item: BarItemDefinition) -> NSTouchBarItem? {
++        // TouchFlex's video timeline / photo slider: an appleScriptTitledButton carrying a
++        // "touchflexScrubber" object (app/mtmr_scrubber.swift); plain MTMR shows the button instead
++        if case .appleScriptTitledButton = item.type,
++           let scrubber = TouchFlexScrubberItem.make(identifier: identifier, json: itemJSONs[identifier]) {
++            return scrubber
++        }
+         var barItem: NSTouchBarItem!
+         switch item.type {
+         case let .staticButton(title: title):
+@@ -454,6 +499,12 @@ class TouchBarController: NSObject, NSTouchBarDelegate {
+                 touchBarItem.actions.append(ItemAction(trigger: action.trigger, self.closure(for: action)))
+             }
+         }
++        if let button = barItem as? CustomButtonTouchBarItem, item.actions.count == 1, item.actions[0].trigger == .singleTap,
++           case let .hidKey(keycode) = item.actions[0].value,
++           [NX_KEYTYPE_SOUND_UP, NX_KEYTYPE_SOUND_DOWN, NX_KEYTYPE_BRIGHTNESS_UP, NX_KEYTYPE_BRIGHTNESS_DOWN,
++            NX_KEYTYPE_ILLUMINATION_UP, NX_KEYTYPE_ILLUMINATION_DOWN].contains(keycode) {
++            button.repeatsWhileHeld = true
++        }
+         if case let .bordered(bordered)? = item.additionalParameters[.bordered], let item = barItem as? CustomButtonTouchBarItem {
+             item.isBordered = bordered
+         }
+diff --git a/MTMR/Widgets/BrightnessViewController.swift b/MTMR/Widgets/BrightnessViewController.swift
+index 8d33110..ae6c19d 100644
+--- a/MTMR/Widgets/BrightnessViewController.swift
++++ b/MTMR/Widgets/BrightnessViewController.swift
+@@ -1,8 +1,9 @@
+ import AppKit
+-import AVFoundation
+ import Cocoa
+-import CoreAudio
+ 
++/// Brightness slider. Reading and writing the panel's brightness lives in
++/// BrightnessMonitor (TouchFlex app/mtmr_perf.swift): one poller for every slider,
++/// off the main thread. This item holds no timer, so it is freed with its bar.
+ class BrightnessViewController: NSCustomTouchBarItem {
+     private(set) var sliderItem: CustomSlider!
+ 
+@@ -18,12 +19,13 @@ class BrightnessViewController: NSCustomTouchBarItem {
+         sliderItem.action = #selector(BrightnessViewController.sliderValueChanged(_:))
+         sliderItem.minValue = 0.0
+         sliderItem.maxValue = 100.0
+-        sliderItem.floatValue = getBrightness() * 100
++        sliderItem.floatValue = BrightnessMonitor.shared.level * 100
+ 
+         view = sliderItem
+ 
+-        let timer = Timer.scheduledTimer(timeInterval: refreshInterval, target: self, selector: #selector(BrightnessViewController.updateBrightnessSlider), userInfo: nil, repeats: true)
+-        RunLoop.current.add(timer, forMode: RunLoop.Mode.common)
++        BrightnessMonitor.shared.subscribe(self, every: refreshInterval) { [weak self] level in
++            self?.sliderItem.show(Double(level) * 100)
++        }
+     }
+ 
+     required init?(coder _: NSCoder) {
+@@ -31,75 +33,14 @@ class BrightnessViewController: NSCustomTouchBarItem {
+     }
+ 
+     deinit {
++        BrightnessMonitor.shared.unsubscribe(self)
+         sliderItem.unbind(NSBindingName.value)
+     }
+ 
+-    @objc func updateBrightnessSlider() {
+-        DispatchQueue.main.async {
+-            self.sliderItem.floatValue = self.getBrightness() * 100
+-        }
+-    }
+-
+     @objc func sliderValueChanged(_ sender: Any) {
+         if let sliderItem = sender as? NSSlider {
+-            setBrightness(level: Float32(sliderItem.intValue) / 100.0)
+-        }
+-    }
+-
+-    // Apple Silicon has no IODisplayConnect service, and CoreDisplay's user-brightness calls do not reliably
+-    // drive the built-in panel. The private DisplayServices framework does: measured on a MacBookPro17,1
+-    // (M1 2020): DisplayServicesSetBrightness(builtin, 0.95) -> Get returns 0.95, rc == 0.
+-    // It is loaded with dlopen/dlsym instead of being linked, so the app still launches if a future macOS
+-    // drops the framework; CoreDisplay / IODisplayConnect remain as fallbacks (Intel Macs).
+-    private typealias DSGetBrightness = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
+-    private typealias DSSetBrightness = @convention(c) (CGDirectDisplayID, Float) -> Int32
+-
+-    private static let displayServices: (get: DSGetBrightness, set: DSSetBrightness)? = {
+-        guard let handle = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY),
+-              let g = dlsym(handle, "DisplayServicesGetBrightness"),
+-              let s = dlsym(handle, "DisplayServicesSetBrightness") else { return nil }
+-        return (unsafeBitCast(g, to: DSGetBrightness.self), unsafeBitCast(s, to: DSSetBrightness.self))
+-    }()
+-
+-    // Prefer the built-in display (the Touch Bar belongs to the internal panel), else the main display.
+-    // The previous code passed 0, which is not a valid CGDirectDisplayID.
+-    private var targetDisplay: CGDirectDisplayID {
+-        var count: UInt32 = 0
+-        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+-        if CGGetActiveDisplayList(16, &ids, &count) == .success,
+-           let builtin = ids.prefix(Int(count)).first(where: { CGDisplayIsBuiltin($0) != 0 }) {
+-            return builtin
+-        }
+-        return CGMainDisplayID()
+-    }
+-
+-    private func getBrightness() -> Float32 {
+-        let display = targetDisplay
+-        if let ds = Self.displayServices {
+-            var level: Float = 0
+-            if ds.get(display, &level) == 0 { return level }
+-        }
+-        let level = Float32(CoreDisplay_Display_GetUserBrightness(Int32(bitPattern: display)))
+-        if level > 0 { return level }
+-        // Last resort for Intel Macs that expose IODisplayConnect.
+-        var ioLevel: Float32 = 0.5
+-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IODisplayConnect"))
+-        if service != 0 {
+-            IODisplayGetFloatParameter(service, 0, kIODisplayBrightnessKey as CFString, &ioLevel)
+-            IOObjectRelease(service)
+-        }
+-        return ioLevel
+-    }
+-
+-    private func setBrightness(level: Float) {
+-        let display = targetDisplay
+-        if let ds = Self.displayServices, ds.set(display, level) == 0 { return }
+-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IODisplayConnect"))
+-        if service != 0 {
+-            IODisplaySetFloatParameter(service, 1, kIODisplayBrightnessKey as CFString, level)
+-            IOObjectRelease(service)
+-        } else {
+-            CoreDisplay_Display_SetUserBrightness(Int32(bitPattern: display), Double(level))
++            // returns at once; the write happens on BrightnessMonitor's queue
++            BrightnessMonitor.shared.set(Float(sliderItem.doubleValue / 100.0))
+         }
+     }
+ }
+diff --git a/MTMR/Widgets/CodexBarItems.swift b/MTMR/Widgets/CodexBarItems.swift
+index 400b062..b2a20f3 100644
+--- a/MTMR/Widgets/CodexBarItems.swift
++++ b/MTMR/Widgets/CodexBarItems.swift
+@@ -663,14 +663,35 @@ private final class CodexPetView: NSView {
+     }
+ 
+     private func startFrameUpdates() {
++        // 12 fps redraws are only worth paying for while the pet can be seen
++        guard frameTimer == nil, window != nil, TouchBarPower.shared.awake else { return }
+         let timer = Timer(timeInterval: 1.0 / 12.0, repeats: true) { [weak self] _ in
+             self?.needsDisplay = true
+         }
++        timer.tolerance = 0.02
+         RunLoop.main.add(timer, forMode: .common)
+         frameTimer = timer
+         needsDisplay = true
+     }
+ 
++    private func stopFrameUpdates() {
++        frameTimer?.invalidate()
++        frameTimer = nil
++    }
++
++    private var powerObserver: NSObjectProtocol?
++
++    override func viewDidMoveToWindow() {
++        super.viewDidMoveToWindow()
++        if powerObserver == nil {
++            powerObserver = NotificationCenter.default.addObserver(forName: .touchFlexDisplayAwakeChanged, object: nil, queue: .main) { [weak self] _ in
++                guard let self = self else { return }
++                TouchBarPower.shared.awake ? self.startFrameUpdates() : self.stopFrameUpdates()
++            }
++        }
++        window == nil ? stopFrameUpdates() : startFrameUpdates()
++    }
++
+     private func configureInteraction() {
+         interactionView.translatesAutoresizingMaskIntoConstraints = false
+         addSubview(interactionView)
+@@ -1064,6 +1085,7 @@ private final class CodexPetView: NSView {
+     }
+ 
+     deinit {
++        if let o = powerObserver { NotificationCenter.default.removeObserver(o) }
+         automaticActionTimer?.invalidate()
+         frameTimer?.invalidate()
+         pendingSingleTap?.cancel()
+diff --git a/MTMR/Widgets/DarkModeBarItem.swift b/MTMR/Widgets/DarkModeBarItem.swift
+index ecad30b..f0682ec 100644
+--- a/MTMR/Widgets/DarkModeBarItem.swift
++++ b/MTMR/Widgets/DarkModeBarItem.swift
+@@ -4,7 +4,7 @@ class DarkModeBarItem: CustomButtonTouchBarItem, Widget {
+     static var name: String = "darkmode"
+     static var identifier: String = "com.toxblh.mtmr.darkmode"
+ 
+-    private var timer: Timer!
++    private var shown: Bool?
+ 
+     init(identifier: NSTouchBarItem.Identifier) {
+         super.init(identifier: identifier, title: "")
+@@ -13,9 +13,14 @@ class DarkModeBarItem: CustomButtonTouchBarItem, Widget {
+ 
+         actions.append(ItemAction(trigger: .singleTap) { [weak self] in self?.DarkModeToggle() })
+ 
+-        timer = Timer.scheduledTimer(timeInterval: 3, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
+-
+         refresh()
++        // the appearance change is broadcast; no polling needed
++        DistributedNotificationCenter.default().addObserver(self, selector: #selector(refresh),
++                                                            name: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
++    }
++
++    deinit {
++        DistributedNotificationCenter.default().removeObserver(self)
+     }
+ 
+     required init?(coder _: NSCoder) {
+@@ -28,7 +33,10 @@ class DarkModeBarItem: CustomButtonTouchBarItem, Widget {
+     }
+ 
+     @objc func refresh() {
+-        image = DarkMode.isEnabled ? #imageLiteral(resourceName: "dark-mode-on") : #imageLiteral(resourceName: "dark-mode-off")
++        let on = DarkMode.isEnabled
++        guard on != shown else { return }
++        shown = on
++        image = on ? #imageLiteral(resourceName: "dark-mode-on") : #imageLiteral(resourceName: "dark-mode-off")
+     }
+ }
+ 
+diff --git a/MTMR/Widgets/DnDBarItem.swift b/MTMR/Widgets/DnDBarItem.swift
+index eb15f7a..34806fe 100644
+--- a/MTMR/Widgets/DnDBarItem.swift
++++ b/MTMR/Widgets/DnDBarItem.swift
+@@ -9,7 +9,7 @@
+ import Foundation
+ 
+ class DnDBarItem: CustomButtonTouchBarItem {
+-    private var timer: Timer!
++    private var shown: Bool?
+ 
+     init(identifier: NSTouchBarItem.Identifier) {
+         super.init(identifier: identifier, title: "")
+@@ -18,9 +18,12 @@ class DnDBarItem: CustomButtonTouchBarItem {
+ 
+         actions.append(ItemAction(trigger: .singleTap) { [weak self] in self?.DnDToggle() })
+ 
+-        timer = Timer.scheduledTimer(timeInterval: 1, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
+-
+         refresh()
++        TouchBarTicker.shared.add(self, every: 2) { [weak self] in self?.refresh() }
++    }
++
++    deinit {
++        TouchBarTicker.shared.remove(self)
+     }
+ 
+     required init?(coder _: NSCoder) {
+@@ -33,7 +36,10 @@ class DnDBarItem: CustomButtonTouchBarItem {
+     }
+ 
+     @objc func refresh() {
+-        image = DoNotDisturb.isEnabled ? #imageLiteral(resourceName: "dnd-on") : #imageLiteral(resourceName: "dnd-off")
++        let on = DoNotDisturb.isEnabled
++        guard on != shown else { return }
++        shown = on
++        image = on ? #imageLiteral(resourceName: "dnd-on") : #imageLiteral(resourceName: "dnd-off")
+     }
+ }
+ 
+diff --git a/MTMR/Widgets/MusicBarItem.swift b/MTMR/Widgets/MusicBarItem.swift
+index 44b9a25..7f75054 100644
+--- a/MTMR/Widgets/MusicBarItem.swift
++++ b/MTMR/Widgets/MusicBarItem.swift
+@@ -51,6 +51,10 @@ class MusicBarItem: CustomButtonTouchBarItem {
+         refreshAndSchedule()
+     }
+ 
++    deinit {
++        timer?.invalidate()
++    }
++
+     @objc func marquee() {
+         let str = title
+         if str.count > 10 {
+@@ -288,7 +292,10 @@ class MusicBarItem: CustomButtonTouchBarItem {
+                             self.title = " " + songTitle
+                         } else {
+                             self.title = " " + songTitle + "     "
+-                            self.timer = Timer.scheduledTimer(timeInterval: 0.25, target: self, selector: #selector(self.marquee), userInfo: nil, repeats: true)
++                            let marqueeTimer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.marquee() }
++                            marqueeTimer.tolerance = 0.05
++                            RunLoop.main.add(marqueeTimer, forMode: .common)
++                            self.timer = marqueeTimer
+                         }
+                         
+                         titleUpdated = true
+diff --git a/MTMR/Widgets/NetworkBarItem.swift b/MTMR/Widgets/NetworkBarItem.swift
+index c23fdb8..ed5a832 100644
+--- a/MTMR/Widgets/NetworkBarItem.swift
++++ b/MTMR/Widgets/NetworkBarItem.swift
+@@ -18,6 +18,8 @@ class NetworkBarItem: CustomButtonTouchBarItem, Widget {
+     
+     private let flip: Bool
+     private let units: String
++    /// netstat, kept so deinit can stop it: it used to outlive the item, one per bar rebuild
++    private var monitor: Process?
+     
+     init(identifier: NSTouchBarItem.Identifier, flip: Bool = false, units: String) {
+         self.flip = flip
+@@ -30,6 +32,10 @@ class NetworkBarItem: CustomButtonTouchBarItem, Widget {
+         fatalError("init(coder:) has not been implemented")
+     }
+ 
++    deinit {
++        if let p = monitor, p.isRunning { p.terminate() }
++    }
++
+     func startMonitoringProcess() {
+         var pipe: Pipe
+         var outputHandle: FileHandle
+@@ -52,7 +58,11 @@ class NetworkBarItem: CustomButtonTouchBarItem, Widget {
+             forName: NSNotification.Name.NSFileHandleDataAvailable,
+             object: outputHandle,
+             queue: nil
+-        ) { _ -> Void in
++        ) { [weak self] _ -> Void in
++            guard let self = self else {
++                if let token = dataAvailable.token { NotificationCenter.default.removeObserver(token) }
++                return
++            }
+             let data = pipe.fileHandleForReading.availableData
+             if data.count > 0 {
+                 if let str = NSString(data: data, encoding: String.Encoding.utf8.rawValue) {
+@@ -84,6 +94,7 @@ class NetworkBarItem: CustomButtonTouchBarItem, Widget {
+         }
+ 
+         bandwidthProcess?.launch()
++        monitor = bandwidthProcess
+     }
+ 
+     func getHumanizeSize(speed: UInt64) -> String {
+diff --git a/MTMR/Widgets/NightShiftBarItem.swift b/MTMR/Widgets/NightShiftBarItem.swift
+index 04715ed..2767e43 100644
+--- a/MTMR/Widgets/NightShiftBarItem.swift
++++ b/MTMR/Widgets/NightShiftBarItem.swift
+@@ -10,7 +10,7 @@ import Foundation
+ 
+ class NightShiftBarItem: CustomButtonTouchBarItem {
+     private let nsclient = CBBlueLightClient()
+-    private var timer: Timer!
++    private var shown: Bool?
+ 
+     private var blueLightStatus: Status {
+         var status: Status = Status()
+@@ -33,9 +33,12 @@ class NightShiftBarItem: CustomButtonTouchBarItem {
+         
+         actions.append(ItemAction(trigger: .singleTap) { [weak self] in self?.nightShiftAction() })
+ 
+-        timer = Timer.scheduledTimer(timeInterval: 1, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
+-
+         refresh()
++        TouchBarTicker.shared.add(self, every: 3) { [weak self] in self?.refresh() }
++    }
++
++    deinit {
++        TouchBarTicker.shared.remove(self)
+     }
+ 
+     required init?(coder _: NSCoder) {
+@@ -48,6 +51,9 @@ class NightShiftBarItem: CustomButtonTouchBarItem {
+     }
+ 
+     @objc func refresh() {
+-        image = isNightShiftEnabled ? #imageLiteral(resourceName: "nightShiftOn") : #imageLiteral(resourceName: "nightShiftOff")
++        let on = isNightShiftEnabled
++        guard on != shown else { return }
++        shown = on
++        image = on ? #imageLiteral(resourceName: "nightShiftOn") : #imageLiteral(resourceName: "nightShiftOff")
+     }
+ }
+diff --git a/MTMR/Widgets/TimeTouchBarItem.swift b/MTMR/Widgets/TimeTouchBarItem.swift
+index 4a1df35..126109e 100644
+--- a/MTMR/Widgets/TimeTouchBarItem.swift
++++ b/MTMR/Widgets/TimeTouchBarItem.swift
+@@ -2,7 +2,7 @@ import Cocoa
+ 
+ class TimeTouchBarItem: CustomButtonTouchBarItem {
+     private let dateFormatter = DateFormatter()
+-    private var timer: Timer!
++    private var lastText = ""
+ 
+     init(identifier: NSTouchBarItem.Identifier, formatTemplate: String, timeZone: String? = nil, locale: String? = nil) {
+         dateFormatter.dateFormat = formatTemplate
+@@ -13,16 +13,27 @@ class TimeTouchBarItem: CustomButtonTouchBarItem {
+             dateFormatter.timeZone = TimeZone(abbreviation: abbr)
+         }
+         super.init(identifier: identifier, title: " ")
+-        timer = Timer.scheduledTimer(timeInterval: 1, target: self, selector: #selector(updateTime), userInfo: nil, repeats: true)
+         isBordered = false
+         updateTime()
++        // One shared ticker instead of a Timer per clock: a Timer holds its target,
++        // so every clock MTMR ever built stayed alive and redrew once a second.
++        TouchBarTicker.shared.add(self) { [weak self] in self?.updateTime() }
+     }
+ 
+     required init?(coder _: NSCoder) {
+         fatalError("init(coder:) has not been implemented")
+     }
+ 
++    deinit {
++        TouchBarTicker.shared.remove(self)
++    }
++
+     @objc func updateTime() {
+-        title = dateFormatter.string(from: Date())
++        let text = dateFormatter.string(from: Date())
++        // "HH:mm" changes once a minute: don't rebuild the title (and make
++        // WindowServer redraw the Touch Bar) for the other 59 ticks
++        guard text != lastText else { return }
++        lastText = text
++        title = text
+     }
+ }
+diff --git a/MTMR/Widgets/UpNextScrubberTouchBarItem.swift b/MTMR/Widgets/UpNextScrubberTouchBarItem.swift
+index c4201aa..6d5ab88 100644
+--- a/MTMR/Widgets/UpNextScrubberTouchBarItem.swift
++++ b/MTMR/Widgets/UpNextScrubberTouchBarItem.swift
+@@ -218,11 +218,19 @@ class UpNextCalenderSource : IUpNextSource {
+     public var hasPermission: Bool = false
+     private var eventStore : EKEventStore
+     internal var updateCallback: () -> Void
++    private var storeObserver: NSObjectProtocol?
+     
++    deinit {
++        if let o = storeObserver { NotificationCenter.default.removeObserver(o) }
++    }
++
+     required init(updateCallback: @escaping () -> Void = {}) {
+         self.updateCallback = updateCallback
+         eventStore = EKEventStore()
+-        NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: eventStore, queue: nil, using: handleUpdate)
++        // weak: `using: handleUpdate` held this source (and its scrubber) forever
++        storeObserver = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: eventStore, queue: nil) { [weak self] note in
++            self?.handleUpdate(note: note)
++        }
+         let authStatus = EKEventStore.authorizationStatus(for: .event)
+         if (authStatus != .authorized) {
+             eventStore.requestAccess(to: .event){ granted, error in
+diff --git a/MTMR/Widgets/VolumeViewController.swift b/MTMR/Widgets/VolumeViewController.swift
+index 2fea27a..635f2bd 100644
+--- a/MTMR/Widgets/VolumeViewController.swift
++++ b/MTMR/Widgets/VolumeViewController.swift
+@@ -1,11 +1,13 @@
+ import AppKit
+-import AVFoundation
+ import Cocoa
+-import CoreAudio
+ 
++/// Volume slider. CoreAudio is handled by VolumeMonitor (TouchFlex
++/// app/mtmr_perf.swift): one set of listeners for every slider, writes coalesced
++/// on a background queue so a drag never waits for coreaudiod. The old code added
++/// listener blocks it could not remove, so every slider ever built kept reacting
++/// to each volume change on the main thread.
+ class VolumeViewController: NSCustomTouchBarItem {
+     private(set) var sliderItem: CustomSlider!
+-    private var currentDeviceId: AudioObjectID = AudioObjectID(0)
+ 
+     init(identifier: NSTouchBarItem.Identifier, image: NSImage? = nil) {
+         super.init(identifier: identifier)
+@@ -19,57 +21,12 @@ class VolumeViewController: NSCustomTouchBarItem {
+         sliderItem.action = #selector(VolumeViewController.sliderValueChanged(_:))
+         sliderItem.minValue = 0.0
+         sliderItem.maxValue = 100.0
+-        sliderItem.floatValue = getInputGain() * 100
++        sliderItem.floatValue = VolumeMonitor.shared.level * 100
+ 
+         view = sliderItem
+-        
+-        currentDeviceId = defaultDeviceID
+-        self.addAudioRouteChangedListener()
+-        self.addCurrentAudioVolumeChangedListener()
+-    }
+-    
+-    private func addAudioRouteChangedListener() {
+-        let audioId = AudioObjectID(bitPattern: kAudioObjectSystemObject)
+-        var forPropertyAddress = AudioObjectPropertyAddress(
+-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+-            mScope: kAudioObjectPropertyScopeGlobal,
+-            mElement: kAudioObjectPropertyElementMain)
+-        AudioObjectAddPropertyListenerBlock(audioId, &forPropertyAddress, nil, audioRouteChanged)
+-    }
+-    
+ 
+-    func audioRouteChanged(numberAddresses _: UInt32, addresses _: UnsafePointer<AudioObjectPropertyAddress>) {
+-        self.removeLastAudioVolumeChangeListener()
+-        currentDeviceId = defaultDeviceID
+-        self.addCurrentAudioVolumeChangedListener()
+-        DispatchQueue.main.async {
+-            self.sliderItem.floatValue = self.getInputGain() * 100
+-        }
+-    }
+-    
+-    private func addCurrentAudioVolumeChangedListener() {
+-        var forPropertyAddress = AudioObjectPropertyAddress(
+-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+-            mScope: kAudioDevicePropertyScopeOutput,
+-            mElement: kAudioObjectPropertyElementMain
+-        )
+-
+-        AudioObjectAddPropertyListenerBlock(defaultDeviceID, &forPropertyAddress, nil, audioObjectPropertyListenerBlock)
+-    }
+-    
+-    private func removeLastAudioVolumeChangeListener() {
+-        var forPropertyAddress = AudioObjectPropertyAddress(
+-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+-            mScope: kAudioDevicePropertyScopeOutput,
+-            mElement: kAudioObjectPropertyElementMain
+-        )
+-
+-        AudioObjectRemovePropertyListenerBlock(currentDeviceId, &forPropertyAddress, nil, audioObjectPropertyListenerBlock)
+-    }
+-
+-    func audioObjectPropertyListenerBlock(numberAddresses _: UInt32, addresses _: UnsafePointer<AudioObjectPropertyAddress>) {
+-        DispatchQueue.main.async {
+-            self.sliderItem.floatValue = self.getInputGain() * 100
++        VolumeMonitor.shared.subscribe(self) { [weak self] level in
++            self?.sliderItem.show(Double(level) * 100)
+         }
+     }
+ 
+@@ -78,61 +35,13 @@ class VolumeViewController: NSCustomTouchBarItem {
+     }
+ 
+     deinit {
++        VolumeMonitor.shared.unsubscribe(self)
+         sliderItem.unbind(NSBindingName.value)
+     }
+ 
+     @objc func sliderValueChanged(_ sender: Any) {
+         if let sliderItem = sender as? NSSlider {
+-            _ = setInputGain(Float32(sliderItem.intValue) / 100.0)
++            VolumeMonitor.shared.set(Float(sliderItem.doubleValue / 100.0))
+         }
+     }
+-
+-    private var defaultDeviceID: AudioObjectID {
+-        var deviceID: AudioObjectID = AudioObjectID(0)
+-        var size: UInt32 = UInt32(MemoryLayout<AudioObjectID>.size)
+-        var address: AudioObjectPropertyAddress = AudioObjectPropertyAddress()
+-        address.mSelector = AudioObjectPropertySelector(kAudioHardwarePropertyDefaultOutputDevice)
+-        address.mScope = AudioObjectPropertyScope(kAudioObjectPropertyScopeGlobal)
+-        address.mElement = AudioObjectPropertyElement(kAudioObjectPropertyElementMain)
+-        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID)
+-        return deviceID
+-    }
+-
+-    private func getInputGain() -> Float32 {
+-        var volume: Float32 = 0.5
+-        var size: UInt32 = UInt32(MemoryLayout.size(ofValue: volume))
+-        var address: AudioObjectPropertyAddress = AudioObjectPropertyAddress()
+-        address.mSelector = AudioObjectPropertySelector(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+-        address.mScope = AudioObjectPropertyScope(kAudioDevicePropertyScopeOutput)
+-        address.mElement = AudioObjectPropertyElement(kAudioObjectPropertyElementMain)
+-        AudioObjectGetPropertyData(defaultDeviceID, &address, 0, nil, &size, &volume)
+-        return volume
+-    }
+-
+-    private func setInputGain(_ volume: Float32) -> OSStatus {
+-        var inputVolume: Float32 = volume
+-
+-        if inputVolume == 0.0 {
+-            _ = setMute(mute: 1)
+-        } else {
+-            _ = setMute(mute: 0)
+-        }
+-
+-        let size: UInt32 = UInt32(MemoryLayout.size(ofValue: inputVolume))
+-        var address: AudioObjectPropertyAddress = AudioObjectPropertyAddress()
+-        address.mScope = AudioObjectPropertyScope(kAudioDevicePropertyScopeOutput)
+-        address.mElement = AudioObjectPropertyElement(kAudioObjectPropertyElementMain)
+-        address.mSelector = AudioObjectPropertySelector(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
+-        return AudioObjectSetPropertyData(defaultDeviceID, &address, 0, nil, size, &inputVolume)
+-    }
+-
+-    private func setMute(mute: Int) -> OSStatus {
+-        var muteVal: Int = mute
+-        var address: AudioObjectPropertyAddress = AudioObjectPropertyAddress()
+-        address.mSelector = AudioObjectPropertySelector(kAudioDevicePropertyMute)
+-        let size: UInt32 = UInt32(MemoryLayout.size(ofValue: muteVal))
+-        address.mScope = AudioObjectPropertyScope(kAudioDevicePropertyScopeOutput)
+-        address.mElement = AudioObjectPropertyElement(kAudioObjectPropertyElementMain)
+-        return AudioObjectSetPropertyData(defaultDeviceID, &address, 0, nil, size, &muteVal)
+-    }
+ }

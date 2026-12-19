@@ -25,7 +25,10 @@ Everything runs locally on `127.0.0.1`. No Python dependencies (stdlib only), no
 - **WYSIWYG editor.** The preview is drawn to MTMR's real metrics (1085 × 30 pt bar, real SF Symbols, live dock, clock and battery). Drag to reorder, drag between the pinned and scrolling areas, drag an edge to resize.
 - **Several presets per app.** Up to 8 bars per profile, cycled by a toggle button on the Touch Bar.
 - **Palette** of verified shortcuts for Brave/Chrome, Safari, Finder, VS Code, Terminal, iTerm2, Netflix, YouTube, Spotify, Music, VLC, Claude, Mail, Notion and more, plus every MTMR widget (dock, clock, weather, pomodoro, CPU, sliders…).
+- **Apple's Touch Bar controls for Apple's apps**: Notes, Calendar, Reminders, Messages, FaceTime, Contacts, Maps, Preview, QuickTime Player, TV, Books, Pages, Numbers, Keynote, TextEdit, Calculator, Xcode, GarageBand, Logic Pro, iMovie, Final Cut Pro, Voice Memos, Activity Monitor, Photo Booth and Freeform, plus Finder colour tags / AirDrop and Safari sidebar / reading list.
+- **BetterTouchTool-style actions**: window snapping (halves, thirds, quarters, maximize, center, next display; multi-display aware), system toggles (Wi-Fi, microphone mute, keep awake, hidden files, desktop icons, Dock auto-hide), volume presets, clipboard tools, typed date/time, app launchers and slow-refreshing live info (date, free disk, free memory, IP, uptime).
 - **Live cards.** Now-playing cards for Spotify, Apple Music and YouTube; Claude plan usage (5-hour and weekly limits); live Mail unread count.
+- **Video timeline and photo slider.** Drag along the bar to seek in QuickTime Player, TV, VLC, Music, Spotify or a browser video (YouTube, Vimeo…), like Apple's own timeline; drag the photo slider to step through photos in Photos, Preview and Quick Look. Both are real sliders drawn by the built-in MTMR (`app/mtmr_scrubber.swift`); with a separate MTMR app the timeline falls back to a "1:23 / 4:56" timer.
 - **Browser tab widgets.** Favicons or thumbnails of your open tabs; tap to switch. They make way for QuickType-style suggestions while you type.
 - **Preset library.** All of [Toxblh/MTMR-presets](https://github.com/Toxblh/MTMR-presets) (public domain) taken apart into ~1,000 individual buttons and widgets you can add one at a time.
 - **AI builder.** Describe a bar ("a Touch Bar for Figma: zoom, frames, present") and a Groq-hosted model designs it. Every result is validated and anything that runs code is flagged before you add it.
@@ -120,6 +123,20 @@ URL watcher (browsers only):
   frontmost = Brave & tab = youtube.com/watch ──▶ recompile with {Brave → "YouTube"} ──▶ items.json
 ```
 
+### Staying light
+
+The built-in MTMR is patched (`app/mtmr-patches/touchflex.patch`, applied by `tools/build_app.sh`) so the bar costs next to nothing:
+
+- An app switch reuses the widgets that stay on the bar; an `items.json` rewrite keeps every item whose JSON did not change. Stock MTMR rebuilt every widget on every app switch, and its clock, brightness and toggle widgets were never freed (their timers held them): after a few days one TouchFlex held hundreds of brightness sliders polling CoreDisplay, hundreds of volume sliders reacting to each volume change on the main thread (slider lag), and hundreds of hidden clocks redrawing every second (~30 % CPU, ~220 MB, plus load on `corebrightnessd` and WindowServer).
+- One shared 1 Hz ticker (`app/mtmr_perf.swift`) drives clocks and toggles; it stops while the display sleeps. Clocks only redraw when their text changes.
+- One brightness poller (every 2 s, off the main thread, only while a slider is on the bar) and one set of CoreAudio listeners serve every slider. Slider drags write the newest value on a background queue, so the main thread never waits for `coreaudiod` or `corebrightnessd`. Writes are capped at 120 a second.
+- Volume and brightness sliders follow the finger's movement, not its position: touching the bar beside the knob changes nothing until you drag. While a slider is dragged, other fingers and the two/three-finger gestures are ignored, and app switches and layout reloads wait for the finger to lift.
+- Volume, brightness and keyboard-light buttons act on touch-down and repeat while held, like Apple's keys.
+- Script items skip their refresh while the display sleeps and redraw only when their text changes; a closed lid unloads the whole bar.
+- TouchFlex's own file-driven buttons (tab slots, text suggestions, now-playing and Claude usage cards) list the files they read in `-- touchflex-watch <path>` comment lines. The built-in MTMR runs them when one of those folders changes (one kqueue source per folder, `TouchFlexFileWatch`) plus a 15 s heartbeat, instead of every 0.5–1 s. The agent therefore never writes into those folders unless something changed, and replaces files atomically. A plain MTMR ignores the comments and polls as before.
+
+To change MTMR's code: edit `build/MTMR-v0.28`, then save the diff with `git -C build/MTMR-v0.28 diff --binary > app/mtmr-patches/touchflex.patch`. The build refuses to run while the clone has edits that are not in the patch.
+
 Live widgets (now playing, Claude usage, tab icons) read small files under `~/.touchflex/cards/` and `~/.touchflex/tabs/` that TouchFlex refreshes about once a second, so `items.json` is never rewritten for them.
 
 ### Nothing broken reaches MTMR
@@ -136,10 +153,17 @@ Live widgets (now playing, Claude usage, tab icons) read small files under `~/.t
 |---|---|---|
 | **Accessibility** for TouchFlex | Key-combo buttons (almost every button) and text suggestions | Yes |
 | **Automation**: TouchFlex → Brave / Chrome / Safari / VLC / Spotify | Copy-URL, player and tab-slot buttons on first tap; URL profiles and tab widgets reading the active tab | For those features |
-| **Screen Recording** for TouchFlex | *Live thumbnails* in the Tab previews widget | Optional |
+| **Screen Recording** for TouchFlex | *Screen Recording fallback* in the Tab previews widget, for browsers without the extension | Optional |
 | **Calendars / Location** for TouchFlex | MTMR's *Up Next* and *Weather* widgets, if you add them | Optional |
 
 With a separate MTMR (CLI or `--no-mtmr`), the Accessibility and button Automation prompts name MTMR instead, and URL profiles may name Python.
+
+### Tab thumbnails without Screen Recording
+
+Safari's own Touch Bar shows tab thumbnails without any permission because Safari snapshots its own pages. TouchFlex does the same with a small browser extension, **TouchFlex Tab Previews** (`touchflex/browser_ext/`): the browser snapshots the tab you're on (`tabs.captureVisibleTab`) once it has been in front for 1.5 s, and posts a small JPEG to TouchFlex on 127.0.0.1. It runs only on tab switches and page loads, asks TouchFlex first whether a thumbnail is wanted (a Tab previews widget exists, the Mac is awake, the cached one is over 2 minutes old), never captures private windows, and backs off for a minute when TouchFlex isn't running.
+
+- **Safari:** the extension ships inside TouchFlex.app. Safari → Settings → Extensions → tick *TouchFlex Tab Previews*, then allow it on all websites. Ad-hoc-signed builds (release builds) also need Develop → *Allow Unsigned Extensions*.
+- **Brave / Chrome / Edge:** in the Tab previews widget's settings, *Set up in Brave/Chrome* copies it to `~/.touchflex/browser-extension/chromium`; on the browser's Extensions page turn on Developer mode → *Load unpacked* → pick that folder. Its ID is fixed (`gfpgkdbejgmhmhagdkojkmlppeakmfgj`); `/api/tab-thumb` accepts only that origin, Safari extension origins and no-origin local requests.
 
 YouTube player cards also need the browser's *Allow JavaScript from Apple Events* (Brave/Chrome: View › Developer; Safari: Develop menu). Reset a denied prompt in System Settings → Privacy & Security → Automation.
 
@@ -181,7 +205,8 @@ Exactly one enabled profile may be the fallback, and a bundle ID can't appear in
 
 ```
 touchflex/   Python package: schema, compiler, MTMR writer/validator, URL watcher, server, presets, icons, tabs, cards, AI
-app/         Swift menu-bar app (main.swift) and the built-in MTMR host (mtmr_host.swift)
+app/         Swift menu-bar app (main.swift), the built-in MTMR host (mtmr_host.swift), shared widget
+             back ends (mtmr_perf.swift) and TouchFlex's patch to MTMR (mtmr-patches/)
 web/         editor UI and icon library
 presets/     vendored Toxblh/MTMR-presets (public domain)
 scripts/     install.sh, uninstall.sh, run_tests.sh

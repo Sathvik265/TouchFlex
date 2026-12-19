@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "TouchFlex Tab Previews",
+  "version": "1.0",
+  "description": "Sends a small thumbnail of the tab you are looking at to TouchFlex (on this Mac only), for the Touch Bar's tab previews. No Screen Recording permission needed.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzHDcOByJB22+OKZypwQWBveP9i0orchQiydaE+ul/GpQHmsTmsTSGIkzbFsF26jDQFoYdOXePDkq8uV0dejIeSQEk2zoMtdnpBERb9V3+xIlILzmP/hGfdX1X66TRKJmXaW/iXQfSpo+g5768L5A2NubOPUgkuFGq+LssdPrUMAR45rf0bUVe3R8FP9Y4Fp2ZC61Zj4deSDAHFfbmCDYLo0r55KrBNEybwi2O/3AsKOwBwlXF1pqqjoDDxgjTImkMly8uidhCl3B1LRJvVU5uzCLI30EO2ZHK8SZNXQzcjrnTjNQTLjENejI4SnDuByHneoQCJrNslD5dYtGusfDiwIDAQAB",
+  "background": { "service_worker": "background.js" },
+  "permissions": ["tabs"],
+  "host_permissions": ["<all_urls>"],
+  "incognito": "not_allowed"
+}
